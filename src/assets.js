@@ -3,6 +3,7 @@
 const ASSET_PATHS = {
   bgUndercity: './assets/bg-undercity.jpg',
   bgBoss: './assets/bg-boss.jpg',
+  bgHub: './assets/bg-hub.jpg',
   hero: './assets/hero.png',
   boss: './assets/boss.png',
   shieldKnight: './assets/shield-knight.png',

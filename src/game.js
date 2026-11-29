@@ -9,6 +9,7 @@ import {
 import { audio } from './audio.js';
 import {
   WEAPONS,
+  PET_TYPES,
   cloneWeapon,
   evaluateSynergies,
   generateDraftChoices,
@@ -20,6 +21,16 @@ import { generateFloor } from './dungeon.js';
 import { createEnemy, createBoss, updateEnemy } from './enemies.js';
 import { getDoorRect, getLaserState } from './renderer.js';
 import { loadMeta, saveMeta } from './storage.js';
+import {
+  HUB_FACILITIES,
+  COCKTAILS,
+  WEAPON_UNLOCK_COSTS,
+  LAB_UPGRADES,
+  createHubRoom,
+  buildHubPets,
+  tickFarmProduction,
+  grantRunFarmYield,
+} from './hub.js';
 
 export class PulseUndercityGame {
   constructor(callbacks) {
@@ -41,11 +52,19 @@ export class PulseUndercityGame {
     this.hitstop = 0;
     this.shake = { mag: 0 };
     this.transitionAlpha = 0;
-    this.state = 'title'; // title | playing | draft | paused | build | gameover
+    this.mode = 'dungeon'; // 'hub' | 'dungeon'
+    this.state = 'title'; // title | playing | draft | hub_modal | paused | build | gameover
     this.activeDraft = null;
+    this.activeHubFacility = null;
+    this.farmTickTimer = 0;
+    this.pendingStartCoins = 0;
     this.meta = loadMeta();
 
     this.resetRun();
+  }
+
+  get isHub() {
+    return this.mode === 'hub';
   }
 
   clearInput() {
@@ -133,6 +152,20 @@ export class PulseUndercityGame {
     const p = this.player;
     const pcx = p.x + p.w / 2;
     const pcy = p.y + p.h / 2;
+    if (this.isHub) {
+      if (this.room.diveGate && Math.hypot(pcx - this.room.diveGate.x, pcy - this.room.diveGate.y) < 92) {
+        return '潜入';
+      }
+      for (const fac of this.room.hubFacilities || []) {
+        if (Math.hypot(pcx - fac.x, pcy - fac.y) < 84) {
+          if (fac.id === 'farm' && fac.level > 0 && ((this.meta.farmBank?.cores || 0) > 0 || (this.meta.farmBank?.coins || 0) > 0)) {
+            return '收获';
+          }
+          return fac.shortName;
+        }
+      }
+      return null;
+    }
     if (this.room.portal && Math.hypot(pcx - this.room.portal.x, pcy - this.room.portal.y) < 82) {
       return '传送';
     }
@@ -240,8 +273,141 @@ export class PulseUndercityGame {
     this.laserHitCooldowns = new WeakMap();
 
     this.loadFloor(1);
+    this.applyHubLoadoutToPlayer(true);
     this.refreshSynergies(true);
     this.callbacks.onHudDirty();
+  }
+
+  applyHubLoadoutToPlayer(isForRun = true) {
+    const p = this.player;
+    const f = this.meta.facilities || {};
+    const lab = this.meta.labUpgrades || {};
+
+    // Base stats before Hub bonuses
+    p.maxHp = 6 + (lab.hp || 0);
+    p.hp = p.maxHp;
+    p.shield = 2 + (lab.shield || 0);
+    p.bombs = 3 + ((f.armory || 0) >= 2 ? 2 : 0);
+    p.coins = 12 + (isForRun ? this.meta.pendingStartCoins || 0 : 0);
+    if (isForRun && (this.meta.pendingStartCoins || 0) > 0) {
+      this.meta.pendingStartCoins = 0;
+      saveMeta(this.meta);
+    }
+
+    p.mods.damageMult = 1 + (lab.damage || 0) * 0.1 + ((f.armory || 0) >= 3 ? 0.12 : 0);
+    p.mods.greedMult = 1 + (lab.greed || 0) * 0.25;
+    p.mods.fireRateMult = 1;
+    p.mods.speedMult = 1;
+    p.mods.dashCdMult = 1;
+    p.mods.critChance = 0.08;
+    p.mods.maxJumps = 2;
+
+    // Armory starting weapons
+    const primaryTpl = WEAPONS.find((w) => w.id === this.meta.selectedWeapon) || WEAPONS[0];
+    const secondaryTpl = WEAPONS.find((w) => w.id !== primaryTpl.id && (this.meta.unlockedWeapons || []).includes(w.id)) || WEAPONS[1];
+    const primary = cloneWeapon(primaryTpl);
+    const secondary = cloneWeapon(secondaryTpl);
+    if ((f.armory || 0) >= 2) primary.level = 2;
+    if ((f.armory || 0) >= 3) secondary.level = 2;
+    p.weapons = [primary, secondary];
+    p.weaponIndex = 0;
+
+    // Pulse Bar pre-run cocktail buff
+    const barLv = f.bar || 0;
+    const drink = COCKTAILS.find((c) => c.id === this.meta.selectedCocktail && barLv >= c.reqBarLv);
+    if (drink) {
+      if (drink.id === 'mojito') {
+        p.shield += 2;
+        p.mods.dashCdMult *= 0.9;
+      } else if (drink.id === 'overclock') {
+        p.mods.fireRateMult *= 0.84;
+        p.mods.speedMult *= 1.1;
+      } else if (drink.id === 'bloodmoon') {
+        p.maxHp += 2;
+        p.hp += 2;
+        p.mods.critChance += 0.14;
+        p.mods.maxJumps += 1;
+      }
+    }
+
+    // Pet Nursery starting pets & eggs
+    p.pets = [];
+    p.eggs = [];
+    if (isForRun && (f.nursery || 0) >= 1) {
+      const petType = PET_TYPES.find((pt) => pt.id === this.meta.selectedPet) || PET_TYPES[0];
+      p.pets.push({ type: petType, x: p.x - 24, y: p.y - 10, cooldown: 0.4 });
+      if ((f.nursery || 0) >= 2) {
+        this.addEgg(p.x - 30, p.y);
+      }
+      if ((f.nursery || 0) >= 3) {
+        const bonusPet = PET_TYPES.find((pt) => pt.id !== petType.id) || PET_TYPES[0];
+        p.pets.push({ type: bonusPet, x: p.x + 34, y: p.y - 16, cooldown: 0.4 });
+      }
+    }
+  }
+
+  enterHub(fromDungeon = false) {
+    audio.unlock();
+    if (fromDungeon && this.stats && this.stats.roomsCleared > 0) {
+      grantRunFarmYield(this.meta, this.stats.roomsCleared, this.floor?.floorNum || 1);
+      saveMeta(this.meta);
+    }
+
+    let welcomeSubsidy = false;
+    if (!this.meta.starterGrantGiven) {
+      this.meta.starterGrantGiven = true;
+      this.meta.pulseCores = (this.meta.pulseCores || 0) + 6;
+      saveMeta(this.meta);
+      welcomeSubsidy = true;
+    }
+
+    if (tickFarmProduction(this.meta)) {
+      saveMeta(this.meta);
+    }
+
+    this.mode = 'hub';
+    this.activeDraft = null;
+    this.activeHubFacility = null;
+    this.clearInput();
+    this.particles.clear();
+    this.bullets = [];
+    this.enemyBullets = [];
+    this.bombs = [];
+    this.hitstop = 0;
+    this.transitionAlpha = 0.7;
+
+    this.room = createHubRoom(this.meta);
+    this.floor = {
+      floorNum: 0,
+      theme: { name: '地下赛博据点', accent: '#00f5ff', secondary: '#ff2a85', tint: '#140c24' },
+      rooms: new Map([['hub', this.room]]),
+      startId: 'hub',
+    };
+
+    const p = this.player;
+    p.relics = [];
+    this.applyHubLoadoutToPlayer(false);
+    this.refreshSynergies(true);
+    p.x = 410;
+    p.y = this.room.bottom - p.h - 2;
+    p.vx = 0;
+    p.vy = 0;
+    p.dashTimer = 0;
+    p.invuln = 0;
+    this.snapCamera();
+
+    this.state = 'playing';
+    this.callbacks.onBossUpdate(null);
+    this.callbacks.onStateChange(this.state);
+    this.callbacks.onHudDirty();
+
+    if (welcomeSubsidy) {
+      this.callbacks.onToast('🏠 欢迎来到脉冲夜城地下据点！', '已发放启动补贴 +6 脉冲核心，走到设施前按 E 建造吧！');
+    } else if ((this.meta.farmBank?.cores || 0) > 0) {
+      this.callbacks.onToast('🌱 水培农场有新收成！', `可收获 +${this.meta.farmBank.cores} 核心与 +$${this.meta.farmBank.coins} 开局金币`);
+    } else {
+      this.callbacks.onToast('🏠 脉冲夜城地下据点', '靠近设施按 E 经营升级 · 右侧假人可试枪 · 最右闸门潜入地牢');
+    }
   }
 
   snapCamera() {
@@ -307,6 +473,8 @@ export class PulseUndercityGame {
 
   startGame() {
     audio.unlock();
+    this.mode = 'dungeon';
+    this.activeHubFacility = null;
     this.meta.totalRuns += 1;
     saveMeta(this.meta);
     this.resetRun();
@@ -314,7 +482,180 @@ export class PulseUndercityGame {
     this.callbacks.onStateChange(this.state);
   }
 
+  openHubFacility(facilityId) {
+    if (!this.isHub) return;
+    audio.playTerminal();
+    this.clearInput();
+    this.player.dashTimer = 0;
+    this.activeHubFacility = facilityId;
+    this.state = 'hub_modal';
+    if (this.callbacks.onHubFacilityOpen) {
+      this.callbacks.onHubFacilityOpen(facilityId);
+    }
+    this.callbacks.onStateChange(this.state);
+  }
+
+  closeHubFacility() {
+    if (this.state !== 'hub_modal') return;
+    this.activeHubFacility = null;
+    this.clearInput();
+    this.state = 'playing';
+    this.callbacks.onStateChange(this.state);
+  }
+
+  refreshHubWorld() {
+    if (!this.isHub || !this.room) return;
+    for (const fac of this.room.hubFacilities || []) {
+      fac.level = this.meta.facilities?.[fac.id] || 0;
+    }
+    this.room.hubPets = buildHubPets(this.meta, this.room.bottom);
+    this.applyHubLoadoutToPlayer(false);
+    this.refreshSynergies(true);
+    this.callbacks.onHudDirty();
+    if (this.state === 'hub_modal' && this.activeHubFacility && this.callbacks.onHubFacilityOpen) {
+      this.callbacks.onHubFacilityOpen(this.activeHubFacility);
+    }
+  }
+
+  upgradeHubFacility(facilityId) {
+    const def = HUB_FACILITIES.find((f) => f.id === facilityId);
+    if (!def) return false;
+    const curLv = this.meta.facilities?.[facilityId] || 0;
+    if (curLv >= def.maxLevel) return false;
+    const cost = def.costs[curLv];
+    if ((this.meta.pulseCores || 0) < cost) {
+      this.callbacks.onToast('脉冲核心不足', `升级 ${def.name} 需要 ${cost} 脉冲核心`);
+      return false;
+    }
+    this.meta.pulseCores -= cost;
+    this.meta.facilities[facilityId] = curLv + 1;
+    if (facilityId === 'farm' && curLv === 0) {
+      this.meta.farmBank.lastHarvestTs = Date.now();
+      this.meta.farmBank.cores = Math.max(this.meta.farmBank.cores || 0, 1);
+      this.meta.farmBank.coins = Math.max(this.meta.farmBank.coins || 0, 8);
+    }
+    if (facilityId === 'bar' && curLv === 0 && !this.meta.selectedCocktail) {
+      this.meta.selectedCocktail = 'mojito';
+    }
+    saveMeta(this.meta);
+    audio.playSynergy();
+    const fac = this.room?.hubFacilities?.find((f) => f.id === facilityId);
+    if (fac) {
+      this.particles.ring(fac.x, fac.y - 20, 130, def.color, 0.5, 5);
+      this.particles.burst(fac.x, fac.y - 20, def.color, 26, 280, 4, 0.48);
+    }
+    this.callbacks.onToast(
+      `${curLv === 0 ? '建造完成' : '设施升级'}：${def.name} Lv.${curLv + 1}`,
+      def.levelDescs[curLv + 1]
+    );
+    this.refreshHubWorld();
+    return true;
+  }
+
+  harvestHubFarm() {
+    tickFarmProduction(this.meta);
+    const cores = this.meta.farmBank?.cores || 0;
+    const coins = this.meta.farmBank?.coins || 0;
+    if (cores <= 0 && coins <= 0) {
+      this.callbacks.onToast('水培槽正在培育中', '完成一局地牢或稍等片刻即可收获脉冲核心与开局金币！');
+      return false;
+    }
+    this.meta.pulseCores = (this.meta.pulseCores || 0) + cores;
+    this.meta.pendingStartCoins = (this.meta.pendingStartCoins || 0) + coins;
+    this.meta.farmBank.cores = 0;
+    this.meta.farmBank.coins = 0;
+    this.meta.farmBank.lastHarvestTs = Date.now();
+    saveMeta(this.meta);
+    audio.playPickup('core');
+    const fac = this.room?.hubFacilities?.find((f) => f.id === 'farm');
+    if (fac) {
+      this.particles.ring(fac.x, fac.y - 20, 110, COLORS.lime, 0.45, 5);
+      this.particles.burst(fac.x, fac.y - 20, COLORS.gold, 20, 240, 4, 0.42);
+    }
+    this.callbacks.onToast('🌱 水培农场收获成功！', `获得 +${cores} 脉冲核心，并储备 +$${coins} 下局开局金币！`);
+    this.refreshHubWorld();
+    return true;
+  }
+
+  unlockHubWeapon(weaponId) {
+    const cost = WEAPON_UNLOCK_COSTS[weaponId] ?? 6;
+    if ((this.meta.unlockedWeapons || []).includes(weaponId)) return this.selectHubWeapon(weaponId);
+    if ((this.meta.pulseCores || 0) < cost) {
+      this.callbacks.onToast('脉冲核心不足', `解锁此武器蓝图需要 ${cost} 脉冲核心`);
+      return false;
+    }
+    this.meta.pulseCores -= cost;
+    this.meta.unlockedWeapons = Array.from(new Set([...(this.meta.unlockedWeapons || []), weaponId]));
+    this.meta.selectedWeapon = weaponId;
+    saveMeta(this.meta);
+    audio.playSynergy();
+    const w = WEAPONS.find((item) => item.id === weaponId);
+    this.callbacks.onToast(`🔓 解锁武器蓝图：${w?.name || weaponId}`, '已装备为主武器，可去右侧靶场假人试射！');
+    this.refreshHubWorld();
+    return true;
+  }
+
+  selectHubWeapon(weaponId) {
+    if (!(this.meta.unlockedWeapons || []).includes(weaponId)) return false;
+    this.meta.selectedWeapon = weaponId;
+    saveMeta(this.meta);
+    audio.playPickup('relic');
+    const w = WEAPONS.find((item) => item.id === weaponId);
+    this.callbacks.onToast(`🔫 切换初始主武器：${w?.name || weaponId}`, '快去右侧靶场假人试试手感吧！');
+    this.refreshHubWorld();
+    return true;
+  }
+
+  selectHubCocktail(cocktailId) {
+    const barLv = this.meta.facilities?.bar || 0;
+    const drink = COCKTAILS.find((c) => c.id === cocktailId);
+    if (!drink || barLv < drink.reqBarLv) return false;
+    this.meta.selectedCocktail = cocktailId;
+    saveMeta(this.meta);
+    audio.playPickup('heart');
+    this.callbacks.onToast(`🍸 已点单：${drink.name}`, drink.desc);
+    this.refreshHubWorld();
+    return true;
+  }
+
+  selectHubPet(petId) {
+    if ((this.meta.facilities?.nursery || 0) < 1) return false;
+    const pet = PET_TYPES.find((pt) => pt.id === petId);
+    if (!pet) return false;
+    this.meta.selectedPet = petId;
+    saveMeta(this.meta);
+    audio.playEggHatch();
+    this.callbacks.onToast(`🥚 选定随行伙伴：${pet.name}`, pet.desc);
+    this.refreshHubWorld();
+    return true;
+  }
+
+  buyLabUpgrade(upgradeId) {
+    const labLv = this.meta.facilities?.lab || 0;
+    const def = LAB_UPGRADES.find((u) => u.id === upgradeId);
+    if (!def || labLv <= 0) return false;
+    const cur = this.meta.labUpgrades?.[upgradeId] || 0;
+    const cap = Math.min(def.max, labLv);
+    if (cur >= cap) return false;
+    const cost = def.costs[cur];
+    if ((this.meta.pulseCores || 0) < cost) {
+      this.callbacks.onToast('脉冲核心不足', `强化 ${def.name} 需要 ${cost} 脉冲核心`);
+      return false;
+    }
+    this.meta.pulseCores -= cost;
+    this.meta.labUpgrades[upgradeId] = cur + 1;
+    saveMeta(this.meta);
+    audio.playSynergy();
+    this.callbacks.onToast(`🧬 义体强化成功：${def.name} Lv.${cur + 1}`, def.desc);
+    this.refreshHubWorld();
+    return true;
+  }
+
   togglePause() {
+    if (this.state === 'hub_modal') {
+      this.closeHubFacility();
+      return;
+    }
     if (this.state === 'playing') {
       this.clearInput();
       this.state = 'paused';
@@ -343,6 +684,10 @@ export class PulseUndercityGame {
     audio.playTerminal();
     this.clearInput();
     this.player.dashTimer = 0;
+    if ((this.meta.facilities?.lab || 0) >= 3 && !terminal._labBonusGiven) {
+      terminal.rerolls = (terminal.rerolls || 1) + 1;
+      terminal._labBonusGiven = true;
+    }
     this.activeDraft = {
       terminal,
       choices: generateDraftChoices(this.player),
@@ -439,11 +784,11 @@ export class PulseUndercityGame {
       this.toggleBuildInspector();
       return;
     }
-    if (code === 'Escape' && (this.state === 'playing' || this.state === 'paused' || this.state === 'build')) {
+    if (code === 'Escape' && (this.state === 'playing' || this.state === 'paused' || this.state === 'build' || this.state === 'hub_modal')) {
       this.togglePause();
       return;
     }
-    if (code === 'KeyR' && (this.state === 'gameover' || this.state === 'playing')) {
+    if (code === 'KeyR' && (this.state === 'gameover' || (this.state === 'playing' && !this.isHub))) {
       this.startGame();
       return;
     }
@@ -492,6 +837,22 @@ export class PulseUndercityGame {
     const p = this.player;
     const pcx = p.x + p.w / 2;
     const pcy = p.y + p.h / 2;
+
+    // 0. Undercity Hub Facilities & Subway Dive Gate
+    if (this.isHub) {
+      if (this.room.diveGate && Math.hypot(pcx - this.room.diveGate.x, pcy - this.room.diveGate.y) < 92) {
+        audio.playPortal();
+        this.startGame();
+        return true;
+      }
+      for (const fac of this.room.hubFacilities || []) {
+        if (Math.hypot(pcx - fac.x, pcy - fac.y) < 84) {
+          this.openHubFacility(fac.id);
+          return true;
+        }
+      }
+      return false;
+    }
 
     // 1. Next-Floor Boss Portal (Explicit E press — no accidental touch warp!)
     if (this.room.portal && Math.hypot(pcx - this.room.portal.x, pcy - this.room.portal.y) < 82) {
@@ -764,9 +1125,39 @@ export class PulseUndercityGame {
     this.updateEnemyBullets(dt);
     this.updateBombs(dt);
     this.updateEnemies(dt);
+    if (this.isHub) this.updateHubExtras(dt);
     this.updatePickupsAndInteractables(dt);
     this.checkDoors();
     this.particles.update(dt, this.room.bottom);
+  }
+
+  updateHubExtras(dt) {
+    this.farmTickTimer += dt;
+    if (this.farmTickTimer >= 4.0) {
+      this.farmTickTimer = 0;
+      if (tickFarmProduction(this.meta)) {
+        saveMeta(this.meta);
+        this.callbacks.onHudDirty();
+      }
+    }
+
+    for (const pet of this.room.hubPets || []) {
+      pet.phase += dt * 2.2;
+      pet.x = pet.baseX + Math.cos(pet.phase * 0.7) * 34;
+      pet.y = pet.baseY + Math.sin(pet.phase * 1.4) * 14;
+    }
+
+    const d = this.room.trainingDummy;
+    if (d) {
+      if (d.hitFlash > 0) d.hitFlash = Math.max(0, d.hitFlash - dt);
+      if (d.wobble > 0) d.wobble = Math.max(0, d.wobble - dt * 4.5);
+      const cutoff = this.time - 2.5;
+      while (d.recentHits.length > 0 && d.recentHits[0].t < cutoff) {
+        d.recentHits.shift();
+      }
+      const sum = d.recentHits.reduce((acc, h) => acc + h.dmg, 0);
+      d.dps = d.recentHits.length > 0 ? Math.round(sum / 2.5) : 0;
+    }
   }
 
   updateRoomGimmicks(dt) {
@@ -1264,6 +1655,34 @@ export class PulseUndercityGame {
       if (consumed) {
         this.bullets.splice(i, 1);
         continue;
+      }
+
+      // Hub Training Dummy target practice!
+      if (this.isHub && this.room.trainingDummy) {
+        const d = this.room.trainingDummy;
+        if (!b.hitSet.has(d) && circleRectHit(b.x, b.y, b.r, d.x, d.y, d.w, d.h)) {
+          b.hitSet.add(d);
+          const isCrit = Math.random() < this.player.mods.critChance;
+          const dmg = Math.max(1, Math.round(b.damage * (isCrit ? 1.85 : 1)));
+          d.hitFlash = 0.1;
+          d.wobble = 1.0;
+          d.totalDamage += dmg;
+          d.recentHits.push({ t: this.time, dmg });
+          audio.playHit();
+          this.particles.burst(b.x, b.y, isCrit ? COLORS.gold : b.color, isCrit ? 9 : 5, 190, 3, 0.24, 0);
+          this.particles.floatingText(
+            d.x + d.w / 2 + (Math.random() - 0.5) * 16,
+            d.y - 6,
+            isCrit ? `CRIT ${dmg}!` : `${dmg}`,
+            isCrit ? COLORS.gold : COLORS.white,
+            isCrit ? 15 : 12
+          );
+          if (b.pierce > 0) b.pierce--;
+          else {
+            this.bullets.splice(i, 1);
+            continue;
+          }
+        }
       }
 
       for (let ei = this.room.enemies.length - 1; ei >= 0; ei--) {
@@ -1801,6 +2220,7 @@ export class PulseUndercityGame {
     this.callbacks.onHudDirty();
 
     if (p.hp <= 0) {
+      grantRunFarmYield(this.meta, this.stats.roomsCleared, this.floor?.floorNum || 1);
       saveMeta(this.meta);
       this.clearInput();
       this.state = 'gameover';
@@ -1941,6 +2361,10 @@ export class PulseUndercityGame {
   }
 
   grantWeapon(weaponTemplate) {
+    if (!(this.meta.unlockedWeapons || []).includes(weaponTemplate.id)) {
+      this.meta.unlockedWeapons = [...(this.meta.unlockedWeapons || []), weaponTemplate.id];
+      saveMeta(this.meta);
+    }
     const existing = this.player.weapons.find((w) => w.id === weaponTemplate.id);
     if (existing) {
       this.upgradeWeapon(existing);

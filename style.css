@@ -1388,3 +1388,346 @@ body.touch-mode #boss-hud {
     max-width: 90%;
   }
 }
+
+/* =========================================================
+   UNDERCITY HUB MANAGEMENT UI & PWA INSTALL GUIDE
+   ========================================================= */
+.start-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  justify-content: center;
+  align-items: center;
+}
+
+.neon-btn.app-btn {
+  background: linear-gradient(90deg, rgba(16, 185, 129, 0.24), rgba(0, 245, 255, 0.24));
+  color: #a7f3d0;
+  border: 1px solid rgba(52, 211, 153, 0.7);
+  box-shadow: 0 0 16px rgba(16, 185, 129, 0.25);
+}
+
+.neon-btn.app-btn:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 0 24px rgba(52, 211, 153, 0.55);
+}
+
+#hub-quick-bar {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 8px;
+  z-index: 15;
+  pointer-events: auto;
+}
+
+.hub-pill-btn {
+  background: rgba(14, 10, 34, 0.9);
+  border: 1px solid rgba(0, 245, 255, 0.5);
+  color: #e2e8f0;
+  border-radius: 999px;
+  padding: 5px 14px;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  box-shadow: 0 0 14px rgba(0, 245, 255, 0.22);
+  transition: transform 0.12s ease, box-shadow 0.12s ease;
+}
+
+.hub-pill-btn:hover {
+  transform: translateY(-1px);
+  box-shadow: 0 0 20px rgba(0, 245, 255, 0.45);
+}
+
+.hub-pill-btn.dive {
+  background: linear-gradient(90deg, rgba(255, 42, 133, 0.85), rgba(139, 92, 246, 0.85));
+  border-color: var(--neon-gold);
+  color: #ffffff;
+  box-shadow: 0 0 18px rgba(255, 42, 133, 0.45);
+}
+
+.hub-modal-shell {
+  width: min(920px, 95%);
+  max-height: 90dvh;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  background: rgba(12, 9, 30, 0.96);
+  border: 1.5px solid rgba(0, 245, 255, 0.4);
+  border-radius: 14px;
+  padding: 18px 20px;
+  box-shadow: 0 0 36px rgba(0, 245, 255, 0.2);
+  text-align: left;
+}
+
+.hub-modal-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.hub-core-wallet {
+  background: rgba(15, 23, 48, 0.95);
+  border: 1px solid rgba(56, 189, 248, 0.55);
+  border-radius: 999px;
+  padding: 6px 16px;
+  font-size: 14px;
+  color: #bae6fd;
+}
+
+.hub-core-wallet strong {
+  color: var(--neon-gold);
+  font-size: 16px;
+}
+
+.hub-fac-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.hub-tab-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 7px 6px;
+  border-radius: 8px;
+  background: rgba(20, 15, 44, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #cbd5f5;
+  font-size: 12px;
+  font-weight: 800;
+  cursor: pointer;
+  transition: all 0.14s ease;
+}
+
+.hub-tab-btn.active {
+  border-color: var(--tab-color, var(--neon-cyan));
+  background: rgba(0, 245, 255, 0.14);
+  color: #ffffff;
+  box-shadow: 0 0 14px rgba(0, 245, 255, 0.28);
+}
+
+.hub-tab-lv {
+  font-size: 10px;
+  color: var(--neon-gold);
+}
+
+.hub-fac-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  overflow-y: auto;
+  max-height: 52dvh;
+  padding-right: 4px;
+  touch-action: pan-y;
+}
+
+.hub-upgrade-banner {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+  padding: 12px 15px;
+  border-radius: 10px;
+  background: rgba(18, 14, 42, 0.9);
+  border: 1.5px solid var(--neon-cyan);
+}
+
+.hub-upgrade-info {
+  flex: 1;
+  min-width: 240px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 12px;
+  color: #dbe4ff;
+}
+
+.hub-upgrade-sub {
+  color: #94a3b8;
+  font-size: 11px;
+}
+
+.hub-upgrade-next {
+  color: var(--neon-gold);
+}
+
+.hub-section-box {
+  background: rgba(18, 13, 38, 0.85);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  border-radius: 10px;
+  padding: 12px 14px;
+}
+
+.hub-section-box h4 {
+  font-size: 13px;
+  color: var(--neon-cyan);
+  margin-bottom: 10px;
+  letter-spacing: 0.6px;
+}
+
+.hub-empty-hint,
+.hub-muted {
+  font-size: 12px;
+  color: #9aa0c8;
+  margin-top: 4px;
+}
+
+.farm-harvest-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+
+.farm-yield-val {
+  font-size: 14px;
+  color: #f8fafc;
+}
+
+.farm-yield-val strong {
+  color: var(--neon-lime);
+}
+
+.hub-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 9px;
+}
+
+.hub-choice-card {
+  text-align: left;
+  padding: 10px 12px;
+  border-radius: 9px;
+  background: rgba(14, 10, 32, 0.92);
+  border: 1.5px solid rgba(255, 255, 255, 0.16);
+  color: #e2e8f0;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  transition: transform 0.12s ease, border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.hub-choice-card:hover:not(:disabled) {
+  transform: translateY(-2px);
+  border-color: var(--c-color, var(--neon-cyan));
+  box-shadow: 0 0 14px rgba(0, 245, 255, 0.25);
+}
+
+.hub-choice-card.selected {
+  border-color: var(--neon-gold);
+  background: rgba(255, 214, 10, 0.1);
+  box-shadow: 0 0 16px rgba(255, 214, 10, 0.26);
+}
+
+.hub-choice-card.locked {
+  opacity: 0.58;
+}
+
+.hub-choice-card:disabled {
+  cursor: not-allowed;
+}
+
+.hc-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  font-weight: 800;
+}
+
+.hc-badge {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--neon-gold);
+  white-space: nowrap;
+}
+
+.hc-desc {
+  font-size: 11px;
+  line-height: 1.45;
+  color: #cbd5f5;
+}
+
+/* Install Guide Modal */
+.install-guide-card {
+  max-width: 520px;
+  width: 94%;
+  background: rgba(14, 10, 34, 0.96);
+  border: 1.5px solid var(--neon-cyan);
+  border-radius: 14px;
+  padding: 22px 24px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 12px;
+  box-shadow: 0 0 34px rgba(0, 245, 255, 0.25);
+}
+
+.install-app-icon {
+  width: 76px;
+  height: 76px;
+  border-radius: 18px;
+  border: 2px solid var(--neon-cyan);
+  box-shadow: 0 0 22px rgba(0, 245, 255, 0.45);
+}
+
+.install-steps {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  text-align: left;
+}
+
+.install-step {
+  background: rgba(255, 255, 255, 0.05);
+  border-left: 3px solid var(--neon-cyan);
+  border-radius: 6px;
+  padding: 8px 11px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: #e2e8f0;
+}
+
+@media (max-width: 1024px), (max-height: 540px) {
+  #hub-quick-bar {
+    top: 6px;
+  }
+
+  .hub-pill-btn {
+    padding: 3px 10px;
+    font-size: 10px;
+  }
+
+  .hub-modal-shell {
+    padding: 10px 14px;
+    gap: 8px;
+  }
+
+  .hub-tab-btn {
+    padding: 4px;
+    font-size: 10px;
+  }
+
+  .hub-fac-body {
+    max-height: 48dvh;
+  }
+
+  .hub-cards-grid {
+    grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+  }
+}

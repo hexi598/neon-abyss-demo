@@ -6,8 +6,12 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="脉冲夜城" />
   <meta name="theme-color" content="#070510" />
   <title>PULSE UNDERCITY // 脉冲夜城</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="icon" type="image/png" sizes="192x192" href="./assets/icon-192.png" />
+  <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png" />
   <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
@@ -65,6 +69,12 @@
 
       <!-- Bottom-Left Weapon Deck -->
       <div id="weapon-deck" class="hidden"></div>
+
+      <!-- Hub Quick Action Bar (visible only inside Undercity Hub) -->
+      <div id="hub-quick-bar" class="hidden">
+        <button id="btn-hub-manage" class="hub-pill-btn" type="button">🏠 据点总览</button>
+        <button id="btn-hub-dive" class="hub-pill-btn dive" type="button">⚡ 潜入第 1 层</button>
+      </div>
 
       <!-- Mobile Twin-Stick Touch Controls -->
       <div id="touch-controls" class="hidden">
@@ -139,30 +149,66 @@
         <div class="neon-logo-wrap">
           <div class="eyebrow">CYBERPUNK PIXEL-NEON ROGUELIKE</div>
           <h1 class="neon-title">PULSE <span>UNDERCITY</span></h1>
-          <div class="subtitle">脉 冲 夜 城 · 跨 端 触 控 & 高 清 像 素 版 v0.5</div>
+          <div class="subtitle">脉 冲 夜 城 · 赛 博 家 园 据 点 & 离 线 APP 版 v0.6</div>
         </div>
 
         <div class="meta-strip" id="start-meta-strip"></div>
 
         <div class="feature-grid">
           <div class="feat-card">
-            <div class="feat-k">⚡ 三选一脉冲改造终端</div>
-            <div class="feat-v">起始站台、宝藏房、精英房与首领房均有 3 选 1 终端，支持金币刷新、武器超频升级</div>
+            <div class="feat-k">🏠 赛博地下家园据点（已上线！）</div>
+            <div class="feat-v">自由漫步地下据点：建设水培农场、脉冲酒吧、军械工坊、宠物温室与义体实验室，还可在靶场假人实时测 DPS</div>
           </div>
           <div class="feat-card">
             <div class="feat-k">◈ 16 遗物 × 6 组质变羁绊</div>
-            <div class="feat-v">自由构筑链电、弹跳分裂、集束星爆、冰霜超导、环绕光刃与双联齐射弹幕</div>
+            <div class="feat-v">3 选 1 脉冲终端自由构筑链电、弹跳分裂、集束星爆、冰霜超导、环绕光刃与双联齐射弹幕</div>
           </div>
           <div class="feat-card">
-            <div class="feat-k">🏠 赛博家园据点（即将上线）</div>
-            <div class="feat-v">地牢击败精英与首领掉落的「脉冲核心」已自动永久保存，用于下一阶段据点经营</div>
+            <div class="feat-k">📲 手机双摇杆 & 一键安装 App</div>
+            <div class="feat-v">完整支持手机横屏双摇杆与智能锁敌，可一键安装到手机/电脑桌面全屏离线畅玩</div>
           </div>
         </div>
 
         <div class="start-actions">
-          <button id="btn-start" class="neon-btn primary">⚡ 潜入脉冲夜城 (START)</button>
+          <button id="btn-enter-hub" class="neon-btn primary">🏠 进入地下据点 (HUB)</button>
+          <button id="btn-start" class="neon-btn secondary">⚡ 直接潜入第 1 层</button>
+          <button id="btn-install-app" class="neon-btn app-btn">📲 安装成 App</button>
         </div>
         <div class="footer-tip">PC：WASD 移动跳跃 · Shift 冲刺 · 鼠标射击 · E 交互 ｜ 手机：左摇杆移动(下拉穿台) · 右摇杆瞄准自动开火</div>
+      </div>
+
+      <!-- Hub Facility Management Modal -->
+      <div id="screen-hub-facility" class="overlay-screen hidden">
+        <div class="hub-modal-shell">
+          <div class="hub-modal-top">
+            <div>
+              <div class="eyebrow">UNDERCITY BASE MANAGEMENT</div>
+              <h2 class="modal-title" id="hub-fac-title">🌱 霓虹水培农场</h2>
+            </div>
+            <div class="hub-core-wallet">
+              <span>⬡ 脉冲核心：</span><strong id="hub-modal-cores">0</strong>
+            </div>
+          </div>
+          <div class="hub-fac-tabs" id="hub-fac-tabs"></div>
+          <div class="hub-fac-body" id="hub-fac-body"></div>
+          <div class="modal-actions">
+            <button id="btn-close-hub-fac" class="neon-btn secondary">返回据点 [ESC]</button>
+            <button id="btn-hub-fac-dive" class="neon-btn primary">⚡ 整备完成，潜入地牢</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- App Install Guide Modal -->
+      <div id="screen-install-guide" class="overlay-screen hidden">
+        <div class="install-guide-card">
+          <img src="./assets/icon-192.png" alt="脉冲夜城 App 图标" class="install-app-icon" />
+          <h2 class="modal-title">安装《脉冲夜城》App</h2>
+          <p class="gameover-sub">将游戏添加到手机或电脑桌面，即可全屏无地址栏启动，且支持断网离线游玩！</p>
+          <div id="install-guide-body" class="install-steps"></div>
+          <div class="modal-actions">
+            <button id="btn-close-install-guide" class="neon-btn primary">我知道了</button>
+          </div>
+        </div>
       </div>
 
       <!-- 3-Choice Upgrade Terminal Modal -->
@@ -203,18 +249,20 @@
         <h2 class="modal-title">PAUSED // 战术暂停</h2>
         <div class="pause-stats" id="pause-stats"></div>
         <div class="modal-actions">
-          <button id="btn-resume" class="neon-btn primary">继续潜入</button>
-          <button id="btn-restart-pause" class="neon-btn secondary">重新开始</button>
+          <button id="btn-resume" class="neon-btn primary">继续游戏</button>
+          <button id="btn-return-hub-pause" class="neon-btn secondary">🏠 返回据点</button>
+          <button id="btn-restart-pause" class="neon-btn secondary">🔄 重开第 1 层</button>
         </div>
       </div>
 
       <!-- Game Over Overlay -->
       <div id="screen-gameover" class="overlay-screen hidden">
         <h2 class="modal-title danger" id="gameover-title">SIGNAL LOST // 信号中断</h2>
-        <p class="gameover-sub">你在脉冲夜城倒下了，但本次收集的「脉冲核心」已安全传回据点。</p>
+        <p class="gameover-sub">你在脉冲夜城倒下了，脉冲核心与水培农场收成已安全传回地下据点。</p>
         <div class="pause-stats" id="gameover-stats"></div>
         <div class="modal-actions">
-          <button id="btn-retry" class="neon-btn primary">🔄 再次潜入 [R]</button>
+          <button id="btn-return-hub-over" class="neon-btn primary">🏠 返回据点升级</button>
+          <button id="btn-retry" class="neon-btn secondary">🔄 立即再次潜入 [R]</button>
         </div>
       </div>
     </div>

@@ -57,9 +57,12 @@ export function renderGame(ctx, state) {
   drawJumpPads(ctx, room, time);
   drawLasers(ctx, room, time);
 
-  // 5. Shopkeeper NPC
+  // 5. Shopkeeper NPC or Hub Interactive Sanctuary Facilities
   if (room.type === ROOM_TYPES.SHOP) {
     drawShopkeeper(ctx, room, sprites, time);
+  }
+  if (room.type === ROOM_TYPES.HUB) {
+    drawHubWorld(ctx, room, player, state.meta, time);
   }
 
   // 6. Boss Portal (with E-key prompt!)
@@ -114,7 +117,12 @@ export function renderGame(ctx, state) {
 }
 
 function drawParallaxBackdrop(ctx, room, floor, camera, time) {
-  const bgImg = room.type === ROOM_TYPES.BOSS ? getAsset('bgBoss') : getAsset('bgUndercity');
+  const bgImg =
+    room.type === ROOM_TYPES.HUB
+      ? getAsset('bgHub')
+      : room.type === ROOM_TYPES.BOSS
+      ? getAsset('bgBoss')
+      : getAsset('bgUndercity');
   const theme = floor.theme;
 
   if (bgImg) {
@@ -128,7 +136,7 @@ function drawParallaxBackdrop(ctx, room, floor, camera, time) {
     // Floor theme color tint veil so different floors feel visually distinct while preserving detail
     ctx.save();
     ctx.fillStyle = theme.tint;
-    ctx.globalAlpha = room.type === ROOM_TYPES.BOSS ? 0.25 : 0.32;
+    ctx.globalAlpha = room.type === ROOM_TYPES.HUB ? 0.16 : room.type === ROOM_TYPES.BOSS ? 0.25 : 0.32;
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
     ctx.restore();
   } else {
@@ -202,7 +210,7 @@ function drawRoomInteriorAndWalls(ctx, room, floor, sprites, time) {
 
   // Ambient Drifting Neon Dust
   ctx.save();
-  for (const sp of room.sparks) {
+  for (const sp of room.sparks || []) {
     const span = room.bottom - room.top;
     const sy = room.top + ((((sp.y + sp.vy * time - room.top) % span) + span) % span);
     const sx = sp.x + Math.sin(time * 1.4 + sp.phase) * 16;
@@ -212,37 +220,39 @@ function drawRoomInteriorAndWalls(ctx, room, floor, sprites, time) {
   }
   ctx.restore();
 
-  // Glowing Neon Wall Sign
-  const flicker = Math.sin(time * 22) > -0.92 ? 1 : 0.42;
-  const signColor =
-    room.type === ROOM_TYPES.BOSS
-      ? COLORS.pink
-      : room.type === ROOM_TYPES.TREASURE
-      ? COLORS.gold
-      : room.type === ROOM_TYPES.SHOP
-      ? COLORS.violet
-      : room.type === ROOM_TYPES.EVENT
-      ? COLORS.pink
-      : room.type === ROOM_TYPES.CHALLENGE
-      ? COLORS.orange
-      : room.isEliteRoom
-      ? COLORS.orange
-      : theme.accent;
+  // Glowing Neon Wall Sign (skip in Hub since drawHubWorld renders a bespoke Sanctuary banner)
+  if (room.type !== ROOM_TYPES.HUB && room.neonSign) {
+    const flicker = Math.sin(time * 22) > -0.92 ? 1 : 0.42;
+    const signColor =
+      room.type === ROOM_TYPES.BOSS
+        ? COLORS.pink
+        : room.type === ROOM_TYPES.TREASURE
+        ? COLORS.gold
+        : room.type === ROOM_TYPES.SHOP
+        ? COLORS.violet
+        : room.type === ROOM_TYPES.EVENT
+        ? COLORS.pink
+        : room.type === ROOM_TYPES.CHALLENGE
+        ? COLORS.orange
+        : room.isEliteRoom
+        ? COLORS.orange
+        : theme.accent;
 
-  ctx.save();
-  ctx.globalAlpha = 0.4 * flicker;
-  ctx.fillStyle = 'rgba(8, 5, 20, 0.65)';
-  ctx.fillRect(W / 2 - 210, room.top + 56, 420, 62);
-  ctx.strokeStyle = signColor;
-  ctx.lineWidth = 3;
-  ctx.shadowColor = signColor;
-  ctx.shadowBlur = 22;
-  ctx.strokeRect(W / 2 - 210, room.top + 56, 420, 62);
-  ctx.font = '900 28px "Segoe UI", sans-serif';
-  ctx.textAlign = 'center';
-  ctx.fillStyle = signColor;
-  ctx.fillText(room.neonSign, W / 2, room.top + 98);
-  ctx.restore();
+    ctx.save();
+    ctx.globalAlpha = 0.4 * flicker;
+    ctx.fillStyle = 'rgba(8, 5, 20, 0.65)';
+    ctx.fillRect(W / 2 - 210, room.top + 56, 420, 62);
+    ctx.strokeStyle = signColor;
+    ctx.lineWidth = 3;
+    ctx.shadowColor = signColor;
+    ctx.shadowBlur = 22;
+    ctx.strokeRect(W / 2 - 210, room.top + 56, 420, 62);
+    ctx.font = '900 28px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = signColor;
+    ctx.fillText(room.neonSign, W / 2, room.top + 98);
+    ctx.restore();
+  }
 
   // Start room wall graffiti tutorial
   if (room.type === ROOM_TYPES.START) {
@@ -1273,7 +1283,9 @@ export function renderMinimap(ctx, floor, currentRoom) {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     const sym =
-      room.type === ROOM_TYPES.BOSS
+      room.type === ROOM_TYPES.HUB
+        ? '🏠'
+        : room.type === ROOM_TYPES.BOSS
         ? '☠'
         : room.type === ROOM_TYPES.TREASURE
         ? '★'
@@ -1297,4 +1309,344 @@ export function renderMinimap(ctx, floor, currentRoom) {
   }
 
   return hitBoxes;
+}
+
+// =========================================================
+// UNDERCITY HUB WORLD RENDERER (5 Evolving Facilities + Dummy + Dive Gate)
+// =========================================================
+function drawHubWorld(ctx, room, player, meta, time) {
+  const pcx = player.x + player.w / 2;
+  const pcy = player.y + player.h / 2;
+  const floorY = room.bottom;
+
+  // Hub overhead neon banner sign
+  ctx.save();
+  const bx = room.width / 2;
+  const by = room.top + 48;
+  ctx.fillStyle = 'rgba(10, 7, 26, 0.72)';
+  ctx.strokeStyle = 'rgba(0, 245, 255, 0.45)';
+  ctx.lineWidth = 1.5;
+  ctx.fillRect(bx - 240, by - 22, 480, 44);
+  ctx.strokeRect(bx - 240, by - 22, 480, 44);
+  ctx.font = '900 18px "Segoe UI", sans-serif';
+  ctx.textAlign = 'center';
+  ctx.fillStyle = COLORS.cyan;
+  ctx.shadowColor = COLORS.cyan;
+  ctx.shadowBlur = 12;
+  ctx.fillText('PULSE SANCTUARY // 脉冲夜城地下据点', bx, by + 2);
+  ctx.shadowBlur = 0;
+  ctx.font = '700 11px "Segoe UI", sans-serif';
+  ctx.fillStyle = '#cbd5f5';
+  ctx.fillText('走近任意设施按 E 建造与经营 · 收集脉冲核心升级家园 · 前往最右侧闸门潜入地牢', bx, by + 17);
+  ctx.restore();
+
+  // 5 Buildable & Upgradeable Facilities
+  for (const fac of room.hubFacilities || []) {
+    const x = fac.x;
+    const lv = fac.level || 0;
+    const near = Math.hypot(pcx - x, pcy - fac.y) < 84;
+
+    ctx.save();
+
+    // Spotlight when nearby or built
+    if (lv > 0 || near) {
+      const grad = ctx.createRadialGradient(x, floorY - 40, 8, x, floorY - 40, near ? 95 : 70);
+      grad.addColorStop(0, lv > 0 ? `${fac.color}33` : 'rgba(255, 214, 10, 0.2)');
+      grad.addColorStop(1, 'rgba(0,0,0,0)');
+      ctx.fillStyle = grad;
+      ctx.fillRect(x - 100, floorY - 140, 200, 140);
+    }
+
+    if (lv === 0) {
+      // Holographic unbuilt blueprint pad
+      ctx.strokeStyle = near ? COLORS.gold : 'rgba(0, 245, 255, 0.5)';
+      ctx.lineWidth = near ? 2.5 : 1.5;
+      ctx.setLineDash([6, 4]);
+      ctx.fillStyle = 'rgba(12, 10, 30, 0.58)';
+      ctx.fillRect(x - 52, floorY - 94, 104, 94);
+      ctx.strokeRect(x - 52, floorY - 94, 104, 94);
+      ctx.setLineDash([]);
+
+      // Blueprint icon & construction label
+      ctx.font = '26px "Segoe UI Emoji", sans-serif';
+      ctx.textAlign = 'center';
+      ctx.globalAlpha = 0.65 + Math.sin(time * 3.5) * 0.2;
+      ctx.fillText(fac.icon, x, floorY - 48);
+      ctx.globalAlpha = 1;
+      ctx.font = '800 11px "Segoe UI", sans-serif';
+      ctx.fillStyle = '#94a3b8';
+      ctx.fillText(`待建造 (${fac.costs[0]}核心)`, x, floorY - 14);
+    } else {
+      // Built pixel-cyber station tailored per facility!
+      drawFacilityProp(ctx, fac, floorY, lv, time);
+    }
+
+    // Facility Nameplate + Stars
+    const tagY = floorY - 112;
+    ctx.fillStyle = 'rgba(10, 8, 28, 0.86)';
+    ctx.strokeStyle = lv > 0 ? fac.color : 'rgba(148, 163, 184, 0.45)';
+    ctx.lineWidth = near ? 2 : 1;
+    ctx.fillRect(x - 58, tagY - 18, 116, 22);
+    ctx.strokeRect(x - 58, tagY - 18, 116, 22);
+    ctx.font = '800 11px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillStyle = lv > 0 ? '#ffffff' : '#cbd5f5';
+    const stars = lv > 0 ? ' ' + '★'.repeat(lv) : '';
+    ctx.fillText(`${fac.shortName}${stars}`, x, tagY - 3);
+
+    // Farm harvest ready indicator
+    if (fac.id === 'farm' && lv > 0 && ((meta?.farmBank?.cores || 0) > 0 || (meta?.farmBank?.coins || 0) > 0)) {
+      const bob = Math.sin(time * 5) * 4;
+      ctx.fillStyle = 'rgba(20, 42, 14, 0.92)';
+      ctx.strokeStyle = COLORS.lime;
+      ctx.lineWidth = 1.5;
+      ctx.fillRect(x - 56, tagY - 44 + bob, 112, 20);
+      ctx.strokeRect(x - 56, tagY - 44 + bob, 112, 20);
+      ctx.font = '800 10px "Segoe UI", sans-serif';
+      ctx.fillStyle = COLORS.lime;
+      ctx.fillText(`🌱 可收获 +${meta.farmBank.cores}核`, x, tagY - 30 + bob);
+    }
+
+    // Nearby E interact prompt
+    if (near) {
+      const bob = Math.sin(time * 7) * 3;
+      ctx.fillStyle = 'rgba(20, 12, 42, 0.94)';
+      ctx.strokeStyle = COLORS.gold;
+      ctx.lineWidth = 1.8;
+      ctx.fillRect(x - 56, tagY - 68 + bob, 112, 22);
+      ctx.strokeRect(x - 56, tagY - 68 + bob, 112, 22);
+      ctx.font = '900 11px "Segoe UI", sans-serif';
+      ctx.fillStyle = COLORS.gold;
+      ctx.fillText(lv === 0 ? '[E] 建造设施' : '[E] 经营 / 升级', x, tagY - 53 + bob);
+    }
+    ctx.restore();
+  }
+
+  // Roaming Hub Pets near Nursery
+  for (const pet of room.hubPets || []) {
+    ctx.save();
+    ctx.shadowColor = pet.color;
+    ctx.shadowBlur = 12;
+    ctx.fillStyle = pet.color;
+    ctx.beginPath();
+    ctx.arc(pet.x, pet.y, 9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(pet.x - 4, pet.y - 2, 3, 3);
+    ctx.fillRect(pet.x + 1, pet.y - 2, 3, 3);
+    ctx.restore();
+  }
+
+  // Cyber Training Dummy on Upper-Right Platform
+  if (room.trainingDummy) {
+    const d = room.trainingDummy;
+    const sway = Math.sin(time * 42) * d.wobble * 9;
+    ctx.save();
+    ctx.translate(d.x + d.w / 2, d.y + d.h);
+    ctx.rotate(sway * 0.025);
+
+    // Base stand
+    ctx.fillStyle = '#334155';
+    ctx.fillRect(-16, -6, 32, 6);
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(-4, -22, 8, 16);
+
+    // Torso target
+    ctx.fillStyle = d.hitFlash > 0 ? '#ffffff' : '#1e1b4b';
+    ctx.strokeStyle = d.hitFlash > 0 ? COLORS.gold : COLORS.pink;
+    ctx.lineWidth = 2;
+    ctx.fillRect(-15, -48, 30, 28);
+    ctx.strokeRect(-15, -48, 30, 28);
+
+    // Target bullseye ring
+    ctx.strokeStyle = COLORS.cyan;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.arc(0, -34, 7, 0, Math.PI * 2);
+    ctx.stroke();
+
+    // Head
+    ctx.fillStyle = d.hitFlash > 0 ? '#ffffff' : '#312e81';
+    ctx.fillRect(-10, -60, 20, 12);
+    ctx.fillStyle = COLORS.pink;
+    ctx.fillRect(-6, -56, 12, 3);
+    ctx.restore();
+
+    // DPS readout above dummy
+    ctx.save();
+    ctx.textAlign = 'center';
+    ctx.font = '800 11px "Segoe UI", sans-serif';
+    ctx.fillStyle = d.dps > 0 ? COLORS.gold : '#94a3b8';
+    ctx.fillText(d.dps > 0 ? `🎯 靶场 DPS: ${d.dps}` : '🎯 试枪测伤假人', d.x + d.w / 2, d.y - 12);
+    ctx.restore();
+  }
+
+  // Subway Dive Gate on Far Right
+  if (room.diveGate) {
+    const g = room.diveGate;
+    const nearGate = Math.hypot(pcx - g.x, pcy - g.y) < 92;
+    ctx.save();
+    // Gate arch
+    ctx.fillStyle = '#0e0a24';
+    ctx.strokeStyle = nearGate ? COLORS.gold : COLORS.cyan;
+    ctx.lineWidth = nearGate ? 3.5 : 2.5;
+    ctx.shadowColor = nearGate ? COLORS.gold : COLORS.cyan;
+    ctx.shadowBlur = nearGate ? 22 : 14;
+    ctx.fillRect(g.x - 46, floorY - 134, 92, 134);
+    ctx.strokeRect(g.x - 46, floorY - 134, 92, 134);
+
+    // Animated neon vortex interior
+    const vGrad = ctx.createLinearGradient(g.x, floorY - 128, g.x, floorY);
+    vGrad.addColorStop(0, 'rgba(0, 245, 255, 0.38)');
+    vGrad.addColorStop(0.5, 'rgba(255, 42, 133, 0.34)');
+    vGrad.addColorStop(1, 'rgba(10, 6, 26, 0.85)');
+    ctx.fillStyle = vGrad;
+    ctx.fillRect(g.x - 38, floorY - 126, 76, 124);
+
+    // Animated downward dive chevrons
+    ctx.shadowBlur = 0;
+    ctx.font = '900 16px "Segoe UI", sans-serif';
+    ctx.textAlign = 'center';
+    for (let i = 0; i < 3; i++) {
+      const cy = floorY - 102 + ((i * 28 + time * 42) % 84);
+      ctx.fillStyle = `rgba(0, 245, 255, ${0.35 + (i % 2) * 0.4})`;
+      ctx.fillText('▼', g.x, cy);
+    }
+
+    // Header sign
+    ctx.fillStyle = 'rgba(10, 7, 26, 0.92)';
+    ctx.strokeStyle = COLORS.pink;
+    ctx.lineWidth = 1.5;
+    ctx.fillRect(g.x - 62, floorY - 160, 124, 22);
+    ctx.strokeRect(g.x - 62, floorY - 160, 124, 22);
+    ctx.font = '900 11px "Segoe UI", sans-serif';
+    ctx.fillStyle = COLORS.pink;
+    ctx.fillText('⚡ 地铁潜入闸门', g.x, floorY - 145);
+
+    if (nearGate) {
+      const bob = Math.sin(time * 7) * 3;
+      ctx.fillStyle = 'rgba(24, 12, 46, 0.95)';
+      ctx.strokeStyle = COLORS.gold;
+      ctx.lineWidth = 2;
+      ctx.fillRect(g.x - 68, floorY - 190 + bob, 136, 24);
+      ctx.strokeRect(g.x - 68, floorY - 190 + bob, 136, 24);
+      ctx.fillStyle = COLORS.gold;
+      ctx.font = '900 12px "Segoe UI", sans-serif';
+      ctx.fillText('[E] 潜入第 1 层地牢', g.x, floorY - 174 + bob);
+    }
+    ctx.restore();
+  }
+}
+
+function drawFacilityProp(ctx, fac, floorY, lv, time) {
+  const x = fac.x;
+  ctx.save();
+  if (fac.id === 'farm') {
+    // Hydroponic glass pod with glowing neon sprouts
+    ctx.fillStyle = '#141e2e';
+    ctx.fillRect(x - 52, floorY - 22, 104, 22);
+    ctx.fillStyle = 'rgba(16, 48, 36, 0.72)';
+    ctx.strokeStyle = COLORS.lime;
+    ctx.lineWidth = 2;
+    ctx.fillRect(x - 46, floorY - 90, 92, 68);
+    ctx.strokeRect(x - 46, floorY - 90, 92, 68);
+    // Glowing plants & crystals (more lush per level!)
+    const stalks = lv + 2;
+    for (let i = 0; i < stalks; i++) {
+      const sx = x - 34 + (i * 68) / Math.max(1, stalks - 1);
+      const sway = Math.sin(time * 2.5 + i) * 3;
+      ctx.strokeStyle = COLORS.lime;
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(sx, floorY - 24);
+      ctx.lineTo(sx + sway, floorY - 46 - lv * 7);
+      ctx.stroke();
+      ctx.fillStyle = i % 2 === 0 ? COLORS.cyan : COLORS.gold;
+      ctx.beginPath();
+      ctx.arc(sx + sway, floorY - 48 - lv * 7, 4 + lv, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (fac.id === 'bar') {
+    // Cyber Neon Bar counter + backlit bottle shelf + cocktail sign
+    ctx.fillStyle = '#1a0f2e';
+    ctx.strokeStyle = COLORS.pink;
+    ctx.lineWidth = 2;
+    ctx.fillRect(x - 54, floorY - 42, 108, 42);
+    ctx.strokeRect(x - 54, floorY - 42, 108, 42);
+    // Countertop neon strip
+    ctx.fillStyle = COLORS.cyan;
+    ctx.fillRect(x - 54, floorY - 44, 108, 4);
+    // Back shelf & bottles
+    ctx.fillStyle = 'rgba(18, 10, 38, 0.85)';
+    ctx.fillRect(x - 44, floorY - 92, 88, 46);
+    const colors = [COLORS.cyan, COLORS.pink, COLORS.gold, COLORS.lime, COLORS.violet];
+    for (let i = 0; i < 3 + lv; i++) {
+      ctx.fillStyle = colors[i % colors.length];
+      ctx.fillRect(x - 36 + i * 13, floorY - 72, 7, 18);
+    }
+    // Neon cocktail glass icon
+    ctx.font = '20px "Segoe UI Emoji", sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('🍸', x, floorY - 75 + Math.sin(time * 3) * 2);
+  } else if (fac.id === 'armory') {
+    // Weapon workbench + glowing cyan holo gun wall
+    ctx.fillStyle = '#121830';
+    ctx.strokeStyle = COLORS.cyan;
+    ctx.lineWidth = 2;
+    ctx.fillRect(x - 52, floorY - 92, 104, 92);
+    ctx.strokeRect(x - 52, floorY - 92, 104, 92);
+    // Gun silhouettes on rack
+    for (let row = 0; row < lv; row++) {
+      const ry = floorY - 74 + row * 22;
+      ctx.fillStyle = row === 0 ? COLORS.cyan : row === 1 ? COLORS.pink : COLORS.gold;
+      ctx.fillRect(x - 34, ry, 46, 7);
+      ctx.fillRect(x - 16, ry + 7, 10, 7);
+    }
+    ctx.fillStyle = '#1e293b';
+    ctx.fillRect(x - 50, floorY - 22, 100, 22);
+  } else if (fac.id === 'nursery') {
+    // Golden translucent incubator dome
+    ctx.fillStyle = '#241b12';
+    ctx.fillRect(x - 50, floorY - 24, 100, 24);
+    ctx.fillStyle = 'rgba(255, 214, 10, 0.14)';
+    ctx.strokeStyle = COLORS.gold;
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(x, floorY - 24, 44, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    // Pulsing eggs inside
+    for (let i = 0; i < lv; i++) {
+      const ex = x + (i - (lv - 1) / 2) * 24;
+      const ey = floorY - 36 + Math.sin(time * 4 + i) * 3;
+      ctx.fillStyle = i === 0 ? COLORS.lime : i === 1 ? COLORS.cyan : COLORS.pink;
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, 8, 11, 0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  } else if (fac.id === 'lab') {
+    // Violet cybernetic cryo-chamber + glowing DNA helix
+    ctx.fillStyle = '#181034';
+    ctx.strokeStyle = COLORS.violet;
+    ctx.lineWidth = 2;
+    ctx.fillRect(x - 42, floorY - 96, 84, 96);
+    ctx.strokeRect(x - 42, floorY - 96, 84, 96);
+    ctx.fillStyle = 'rgba(168, 85, 247, 0.22)';
+    ctx.fillRect(x - 30, floorY - 84, 60, 66);
+    // Animated DNA / pulse strands
+    for (let k = 0; k < 6; k++) {
+      const y = floorY - 78 + k * 10;
+      const off = Math.sin(time * 4 + k * 0.9) * 16;
+      ctx.fillStyle = COLORS.cyan;
+      ctx.beginPath();
+      ctx.arc(x + off, y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = COLORS.pink;
+      ctx.beginPath();
+      ctx.arc(x - off, y, 3.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+  }
+  ctx.restore();
 }

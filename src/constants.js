@@ -44,6 +44,7 @@ export const RARITY = {
 };
 
 export const ROOM_TYPES = {
+  HUB: 'hub',
   START: 'start',
   COMBAT: 'combat',
   TREASURE: 'treasure',
@@ -54,6 +55,7 @@ export const ROOM_TYPES = {
 };
 
 export const ROOM_LABELS = {
+  [ROOM_TYPES.HUB]: '脉冲夜城 · 地下据点',
   [ROOM_TYPES.START]: '地下站台 · 安全区',
   [ROOM_TYPES.COMBAT]: '脉冲街区 · 交战区',
   [ROOM_TYPES.TREASURE]: '脉冲改造站 · 宝藏房',
