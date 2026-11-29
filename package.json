@@ -1,11 +1,13 @@
 {
   "name": "pulse-undercity",
-  "version": "0.2.0",
-  "description": "PULSE UNDERCITY (脉冲夜城) - A cyberpunk pixel-neon roguelike action-platformer with deep synergies and upcoming hub management.",
+  "version": "0.6.0",
+  "description": "PULSE UNDERCITY (脉冲夜城) - A cyberpunk pixel-neon roguelike action-platformer with playable Undercity Hub and Android APK support.",
   "type": "module",
   "scripts": {
     "dev": "node server.mjs",
-    "start": "node server.mjs"
+    "start": "node server.mjs",
+    "build:www": "node scripts/prepare-www.mjs",
+    "sync:android": "npm run build:www && npx cap sync android"
   },
   "keywords": [
     "pulse-undercity",
@@ -14,5 +16,10 @@
     "platformer",
     "html5-canvas"
   ],
-  "license": "MIT"
+  "license": "MIT",
+  "devDependencies": {
+    "@capacitor/android": "^6.2.4",
+    "@capacitor/cli": "^6.2.4",
+    "@capacitor/core": "^6.2.4"
+  }
 }

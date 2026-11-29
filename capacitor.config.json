@@ -1,0 +1,13 @@
+{
+  "appId": "com.pulseundercity.game",
+  "appName": "脉冲夜城",
+  "webDir": "www",
+  "backgroundColor": "#070510",
+  "android": {
+    "backgroundColor": "#070510",
+    "allowMixedContent": false
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}

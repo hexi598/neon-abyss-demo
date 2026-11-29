@@ -210,9 +210,10 @@ export function setupTouchControls(game) {
     });
   }
 
-  // Fullscreen button (great for Android Chrome / desktop)
+  // Fullscreen button (great for Android Chrome / desktop; hidden inside native APK which is already immersive fullscreen)
   if (fsBtn) {
-    const canFs = !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
+    const isNativeApp = Boolean(window.Capacitor?.isNativePlatform?.());
+    const canFs = !isNativeApp && !!(document.documentElement.requestFullscreen || document.documentElement.webkitRequestFullscreen);
     if (!canFs) {
       fsBtn.classList.add('hidden');
     } else {

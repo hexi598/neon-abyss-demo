@@ -7,15 +7,17 @@ export function setupPWA({ onToast }) {
   const guideBodyEl = document.getElementById('install-guide-body');
 
   let deferredPrompt = null;
+  const isNativeApp = Boolean(window.Capacitor?.isNativePlatform?.());
   const isStandalone =
+    isNativeApp ||
     window.matchMedia('(display-mode: standalone)').matches ||
     window.matchMedia('(display-mode: fullscreen)').matches ||
     window.navigator.standalone === true;
 
   const isIOS = /iPhone|iPad|iPod/i.test(navigator.userAgent);
 
-  // Register Service Worker for offline play & installability
-  if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
+  // Register Service Worker for web offline play (skip inside native Capacitor APK bundle)
+  if (!isNativeApp && 'serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === '127.0.0.1' || location.hostname === 'localhost')) {
     navigator.serviceWorker.register('./sw.js').catch(() => {
       // Ignore SW registration errors in restricted contexts
     });
