@@ -1,0 +1,125 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NEON ABYSS // 霓虹深渊 Demo</title>
+  <link rel="stylesheet" href="./style.css" />
+</head>
+<body>
+  <div id="app">
+    <div id="game-shell">
+      <canvas id="game-canvas" width="1280" height="720"></canvas>
+
+      <!-- Top HUD Overlay -->
+      <div id="hud" class="hidden">
+        <div class="hud-left">
+          <div class="stat-bar hearts-row" id="hud-hearts" title="生命值与护盾"></div>
+          <div class="resources-row">
+            <span class="res-pill coin" title="金币 (商店消费)">
+              <span class="dot"></span><span id="hud-coins">0</span>
+            </span>
+            <span class="res-pill bomb" title="霓虹手雷 [G / F]">
+              <span class="dot"></span><span id="hud-bombs">2</span>
+            </span>
+            <span class="res-pill key" title="钥匙">
+              <span class="dot"></span><span id="hud-keys">1</span>
+            </span>
+            <span class="res-pill egg" title="宠物蛋 / 已孵化宠物">
+              <span class="dot"></span><span id="hud-pets">0 / 0</span>
+            </span>
+          </div>
+          <div class="weapon-bar">
+            <span class="weapon-badge" id="hud-weapon-name">霓虹脉冲枪</span>
+            <span class="weapon-hint">[Q/E 切枪] [G 扔雷] [Shift 冲刺]</span>
+          </div>
+          <div class="relics-strip" id="hud-relics"></div>
+        </div>
+
+        <div class="hud-right">
+          <div class="minimap-frame">
+            <canvas id="minimap-canvas" width="144" height="96"></canvas>
+            <div class="minimap-caption">地图 [点击已清房间传送]</div>
+          </div>
+          <div class="hud-floor-stack">
+            <div class="floor-banner" id="hud-floor">深渊 1 层 · 霓虹地牢</div>
+            <div class="room-tag" id="hud-room-type">起始房间</div>
+          </div>
+          <div class="hud-actions">
+            <button id="btn-mute" class="icon-btn" title="切换音效">🔊 音效</button>
+            <button id="btn-pause" class="icon-btn" title="暂停 [ESC]">⏸ 暂停</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Boss Health Bar -->
+      <div id="boss-hud" class="hidden">
+        <div class="boss-title-row">
+          <span id="boss-name">NEON ARES // 霓虹战神</span>
+          <span id="boss-phase">PHASE I</span>
+        </div>
+        <div class="boss-bar-track">
+          <div class="boss-bar-fill" id="boss-hp-fill"></div>
+        </div>
+      </div>
+
+      <!-- Item Pickup Banner -->
+      <div id="toast-banner" class="hidden">
+        <div class="toast-title" id="toast-title"></div>
+        <div class="toast-desc" id="toast-desc"></div>
+      </div>
+
+      <!-- Start Screen Overlay -->
+      <div id="screen-start" class="overlay-screen">
+        <div class="neon-logo-wrap">
+          <div class="eyebrow">CYBERPUNK ROGUELIKE PLATFORMER</div>
+          <h1 class="neon-title">NEON <span>ABYSS</span></h1>
+          <div class="subtitle">霓 虹 深 渊 · 玩 法 原 型 DEMO</div>
+        </div>
+
+        <div class="feature-grid">
+          <div class="feat-card">
+            <div class="feat-k">双摇杆 / 键鼠瞄准</div>
+            <div class="feat-v">A/D 移动 · W/空格 二段跳 · S 下穿平台 · Shift 霓虹冲刺 · 鼠标瞄准射击</div>
+          </div>
+          <div class="feat-card">
+            <div class="feat-k">随机深渊地牢</div>
+            <div class="feat-v">探索战斗房、黄金宝藏房、赛博商店与 Boss 房；点击小地图快速传送</div>
+          </div>
+          <div class="feat-card">
+            <div class="feat-k">宠物蛋孵化 & 道具叠加</div>
+            <div class="feat-v">收集跟随宠物蛋清房孵化，叠加分裂、反弹、追踪、爆裂等爽快词条</div>
+          </div>
+        </div>
+
+        <div class="start-actions">
+          <button id="btn-start" class="neon-btn primary">⚡ 潜入深渊 (START)</button>
+        </div>
+        <div class="footer-tip">提示：开启声音体验程序合成赛博音效 · 按 R 可随时快速重开</div>
+      </div>
+
+      <!-- Pause Overlay -->
+      <div id="screen-pause" class="overlay-screen hidden">
+        <h2 class="modal-title">PAUSED // 战术暂停</h2>
+        <div class="pause-stats" id="pause-stats"></div>
+        <div class="modal-actions">
+          <button id="btn-resume" class="neon-btn primary">继续战斗</button>
+          <button id="btn-restart-pause" class="neon-btn secondary">重新开始</button>
+        </div>
+      </div>
+
+      <!-- Game Over / Victory Overlay -->
+      <div id="screen-gameover" class="overlay-screen hidden">
+        <h2 class="modal-title danger" id="gameover-title">SIGNAL LOST // 信号中断</h2>
+        <p class="gameover-sub" id="gameover-sub">你倒在了霓虹深渊之中……</p>
+        <div class="pause-stats" id="gameover-stats"></div>
+        <div class="modal-actions">
+          <button id="btn-retry" class="neon-btn primary">🔄 再次潜入 [R]</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
