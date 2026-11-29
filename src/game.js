@@ -27,6 +27,8 @@ export class PulseUndercityGame {
     this.particles = new ParticleSystem();
     this.keys = new Set();
     this.lastMoveDir = 0;
+    this.touchMove = { x: 0, down: false, wasDown: false };
+    this.touchAim = { active: false, dx: 1, dy: 0, autoAim: false };
     this.camera = { x: 0, y: 0 };
     this.mouse = {
       screenX: CANVAS_W * 0.65,
@@ -49,7 +51,107 @@ export class PulseUndercityGame {
   clearInput() {
     this.keys.clear();
     this.lastMoveDir = 0;
+    this.touchMove.x = 0;
+    this.touchMove.down = false;
+    this.touchMove.wasDown = false;
+    this.touchAim.active = false;
+    this.touchAim.autoAim = false;
     this.mouse.down = false;
+  }
+
+  setTouchMove(nx, ny) {
+    this.touchMove.x = Math.abs(nx) > 0.2 ? nx : 0;
+    const isDown = ny > 0.56;
+    if (isDown && !this.touchMove.wasDown && this.state === 'playing') {
+      this.player.dropTimer = 0.24;
+    }
+    this.touchMove.down = isDown;
+    this.touchMove.wasDown = isDown;
+    if (this.touchMove.x !== 0 && !this.touchAim.active) {
+      this.touchAim.dx = Math.sign(this.touchMove.x);
+      this.touchAim.dy = 0;
+    }
+  }
+
+  setTouchAim(active, dx = 0, dy = 0, autoAim = false) {
+    this.touchAim.active = active;
+    this.touchAim.autoAim = autoAim;
+    if (active && !autoAim) {
+      const len = Math.hypot(dx, dy);
+      if (len > 0.05) {
+        this.touchAim.dx = dx / len;
+        this.touchAim.dy = dy / len;
+      }
+    }
+    this.mouse.down = active;
+  }
+
+  triggerJump() {
+    if (this.state !== 'playing') return;
+    audio.unlock();
+    this.player.jumpBuffer = 0.14;
+  }
+
+  applyTouchAim() {
+    if (!this.touchAim.active) return;
+    const p = this.player;
+    const pcx = p.x + p.w / 2;
+    const pcy = p.y + p.h / 2;
+    let dx = this.touchAim.dx || 1;
+    let dy = this.touchAim.dy || 0;
+
+    if (this.touchAim.autoAim && this.room && this.room.enemies.length > 0) {
+      let best = null;
+      let bestDist = 900;
+      for (const e of this.room.enemies) {
+        if (e.hp <= 0) continue;
+        const d = Math.hypot(e.x + e.w / 2 - pcx, e.y + e.h / 2 - pcy);
+        if (d < bestDist) {
+          bestDist = d;
+          best = e;
+        }
+      }
+      if (best) {
+        const vx = best.x + best.w / 2 - pcx;
+        const vy = best.y + best.h / 2 - pcy;
+        const len = Math.hypot(vx, vy) || 1;
+        dx = vx / len;
+        dy = vy / len;
+        this.touchAim.dx = dx;
+        this.touchAim.dy = dy;
+      }
+    }
+
+    this.mouse.worldX = pcx + dx * 260;
+    this.mouse.worldY = pcy + dy * 260;
+    this.mouse.screenX = Math.max(0, Math.min(CANVAS_W, this.mouse.worldX - this.camera.x));
+    this.mouse.screenY = Math.max(0, Math.min(CANVAS_H, this.mouse.worldY - this.camera.y));
+  }
+
+  getNearbyInteractLabel() {
+    if (this.state !== 'playing' || !this.room) return null;
+    const p = this.player;
+    const pcx = p.x + p.w / 2;
+    const pcy = p.y + p.h / 2;
+    if (this.room.portal && Math.hypot(pcx - this.room.portal.x, pcy - this.room.portal.y) < 82) {
+      return '传送';
+    }
+    for (const dw of this.room.droppedWeapons || []) {
+      if (Math.hypot(pcx - dw.x, pcy - dw.y) < 68) return '拾取';
+    }
+    for (const term of this.room.terminals || []) {
+      if (!term.used && Math.hypot(pcx - term.x, pcy - term.y) < 84) return '终端';
+    }
+    if (this.room.eventNode && this.room.eventNode.usesLeft > 0) {
+      if (Math.hypot(pcx - this.room.eventNode.x, pcy - this.room.eventNode.y) < 86) return '事件';
+    }
+    if (this.room.trialPillar && this.room.trialPillar.state === 'idle') {
+      if (Math.hypot(pcx - this.room.trialPillar.x, pcy - this.room.trialPillar.y) < 86) return '试炼';
+    }
+    for (const s of this.room.shopItems || []) {
+      if (!s.bought && Math.hypot(pcx - s.x, pcy - s.y) < 70) return '购买';
+    }
+    return null;
   }
 
   resetRun() {
@@ -574,6 +676,9 @@ export class PulseUndercityGame {
     let dir = 0;
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) dir -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) dir += 1;
+    if (dir === 0 && this.touchMove.x !== 0) {
+      dir = Math.sign(this.touchMove.x);
+    }
     if (dir === 0) {
       dir = this.mouse.worldX >= p.x + p.w / 2 ? 1 : -1;
     }
@@ -732,6 +837,7 @@ export class PulseUndercityGame {
       if (leftHeld && rightHeld) move = this.lastMoveDir || 0;
       else if (leftHeld) move = -1;
       else if (rightHeld) move = 1;
+      else if (this.touchMove.x !== 0) move = Math.max(-1, Math.min(1, this.touchMove.x));
 
       const maxSpd = PHYSICS.BASE_SPEED * p.mods.speedMult;
       if (move !== 0) {
@@ -836,7 +942,7 @@ export class PulseUndercityGame {
     }
 
     // Jump Pads (holding S / Down suppresses bounce cleanly!)
-    const holdingDown = this.keys.has('KeyS') || this.keys.has('ArrowDown');
+    const holdingDown = this.keys.has('KeyS') || this.keys.has('ArrowDown') || this.touchMove.down;
     if (!holdingDown) {
       for (const pad of this.room.jumpPads || []) {
         if (rectOverlap(p.x + 2, p.y + p.h - 10, p.w - 4, 12, pad.x, pad.y - 2, pad.w, pad.h + 4)) {
@@ -858,6 +964,8 @@ export class PulseUndercityGame {
       p.trailHistory.unshift({ x: cx, y: cy });
       if (p.trailHistory.length > 80) p.trailHistory.pop();
     }
+
+    this.applyTouchAim();
 
     if (this.mouse.down && p.fireCooldown <= 0) {
       this.firePlayerWeapon(false);
@@ -1888,7 +1996,7 @@ export class PulseUndercityGame {
         w: rect.w + (dir === 'left' || dir === 'right' ? 14 : 0),
         h: rect.h + (dir === 'up' || dir === 'down' ? 14 : 0),
       };
-      if (dir === 'down' && !this.keys.has('KeyS') && !this.keys.has('ArrowDown')) {
+      if (dir === 'down' && !this.keys.has('KeyS') && !this.keys.has('ArrowDown') && !this.touchMove.down) {
         continue;
       }
       if (rectOverlap(p.x, p.y, p.w, p.h, trigger.x, trigger.y, trigger.w, trigger.h)) {

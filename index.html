@@ -2,7 +2,11 @@
 <html lang="zh-CN">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="theme-color" content="#070510" />
   <title>PULSE UNDERCITY // 脉冲夜城</title>
   <link rel="stylesheet" href="./style.css" />
 </head>
@@ -51,6 +55,8 @@
           </div>
           <div class="hud-actions">
             <button id="btn-build" class="icon-btn" title="查看构筑与羁绊 [TAB]">📊 构筑</button>
+            <button id="btn-touch" class="icon-btn" title="开关虚拟触控手柄">🎮 触控</button>
+            <button id="btn-fullscreen" class="icon-btn" title="切换全屏">⛶ 全屏</button>
             <button id="btn-mute" class="icon-btn" title="切换音效">🔊 音效</button>
             <button id="btn-pause" class="icon-btn" title="暂停 [ESC]">⏸ 暂停</button>
           </div>
@@ -59,6 +65,57 @@
 
       <!-- Bottom-Left Weapon Deck -->
       <div id="weapon-deck" class="hidden"></div>
+
+      <!-- Mobile Twin-Stick Touch Controls -->
+      <div id="touch-controls" class="hidden">
+        <div class="touch-left">
+          <div id="stick-move" class="virtual-stick move-stick" aria-label="移动摇杆">
+            <div class="stick-ring"></div>
+            <div class="stick-dir-hint up"></div>
+            <div class="stick-dir-hint down">↓</div>
+            <div class="stick-dir-hint left">‹</div>
+            <div class="stick-dir-hint right">›</div>
+            <div id="stick-move-knob" class="stick-knob"></div>
+          </div>
+        </div>
+
+        <div class="touch-right">
+          <div class="touch-action-arc">
+            <button id="tbtn-bomb" class="touch-btn bomb" type="button">
+              <span class="tbtn-icon">💣</span>
+              <span class="tbtn-lbl">手雷</span>
+            </button>
+            <button id="tbtn-interact" class="touch-btn interact" type="button">
+              <span class="tbtn-icon">E</span>
+              <span id="tbtn-interact-label" class="tbtn-lbl">换枪</span>
+            </button>
+            <button id="tbtn-dash" class="touch-btn dash" type="button">
+              <span class="tbtn-icon">⚡</span>
+              <span class="tbtn-lbl">冲刺</span>
+            </button>
+            <button id="tbtn-jump" class="touch-btn jump" type="button">
+              <span class="tbtn-icon">▲</span>
+              <span class="tbtn-lbl">跳跃</span>
+            </button>
+          </div>
+
+          <div id="stick-aim" class="virtual-stick aim-stick" aria-label="瞄准与自动射击摇杆">
+            <div class="stick-ring"></div>
+            <div class="aim-crosshair">⌖</div>
+            <div id="stick-aim-knob" class="stick-knob aim-knob">FIRE</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Portrait Orientation Hint (Dismissable) -->
+      <div id="rotate-tip" class="rotate-tip hidden">
+        <div class="rotate-card">
+          <div class="rotate-icon">📱 ↻</div>
+          <h3>建议横屏游玩脉冲夜城</h3>
+          <p>横屏下双摇杆视野更宽广，操作与弹幕闪避手感最佳！</p>
+          <button id="btn-dismiss-rotate" class="neon-btn secondary" type="button">继续竖屏游玩</button>
+        </div>
+      </div>
 
       <!-- Boss Health Bar -->
       <div id="boss-hud" class="hidden">
@@ -82,7 +139,7 @@
         <div class="neon-logo-wrap">
           <div class="eyebrow">CYBERPUNK PIXEL-NEON ROGUELIKE</div>
           <h1 class="neon-title">PULSE <span>UNDERCITY</span></h1>
-          <div class="subtitle">脉 冲 夜 城 · 大 地 图 & 高 清 像 素 版 v0.4</div>
+          <div class="subtitle">脉 冲 夜 城 · 跨 端 触 控 & 高 清 像 素 版 v0.5</div>
         </div>
 
         <div class="meta-strip" id="start-meta-strip"></div>
@@ -105,7 +162,7 @@
         <div class="start-actions">
           <button id="btn-start" class="neon-btn primary">⚡ 潜入脉冲夜城 (START)</button>
         </div>
-        <div class="footer-tip">操作：WASD 移动跳跃 · Shift 冲刺 · 鼠标瞄准射击 · E 交互终端/商店 · TAB 查看构筑与羁绊</div>
+        <div class="footer-tip">PC：WASD 移动跳跃 · Shift 冲刺 · 鼠标射击 · E 交互 ｜ 手机：左摇杆移动(下拉穿台) · 右摇杆瞄准自动开火</div>
       </div>
 
       <!-- 3-Choice Upgrade Terminal Modal -->

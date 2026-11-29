@@ -4,6 +4,7 @@ import { initAssets } from './assets.js';
 import { SYNERGIES } from './items.js';
 import { PulseUndercityGame } from './game.js';
 import { renderGame, renderMinimap } from './renderer.js';
+import { setupTouchControls } from './touch.js';
 
 initAssets();
 
@@ -51,6 +52,7 @@ const gameoverStatsEl = document.getElementById('gameover-stats');
 let toastTimeout = null;
 let minimapHitBoxes = [];
 let hudDirty = true;
+let touchControls = null;
 
 function showToast(title, desc) {
   toastTitleEl.textContent = title;
@@ -231,10 +233,12 @@ const game = new PulseUndercityGame({
       bossHudEl.classList.add('hidden');
       renderStatsGrid(gameoverStatsEl, game);
     }
+    if (touchControls) touchControls.onStateChange();
     hudDirty = true;
   },
 });
 
+touchControls = setupTouchControls(game);
 renderMetaStrip(game);
 
 function syncHud() {
@@ -349,7 +353,8 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) game.clearInput();
 });
 
-canvas.addEventListener('mousemove', (e) => {
+canvas.addEventListener('pointermove', (e) => {
+  if (e.pointerType !== 'mouse') return;
   const rect = canvas.getBoundingClientRect();
   game.mouse.screenX = ((e.clientX - rect.left) / rect.width) * CANVAS_W;
   game.mouse.screenY = ((e.clientY - rect.top) / rect.height) * CANVAS_H;
@@ -357,7 +362,8 @@ canvas.addEventListener('mousemove', (e) => {
   game.mouse.worldY = game.mouse.screenY + game.camera.y;
 });
 
-canvas.addEventListener('mousedown', (e) => {
+canvas.addEventListener('pointerdown', (e) => {
+  if (e.pointerType !== 'mouse') return;
   audio.unlock();
   if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   if (game.state !== 'playing') return;
@@ -368,7 +374,8 @@ canvas.addEventListener('mousedown', (e) => {
   }
 });
 
-window.addEventListener('mouseup', (e) => {
+window.addEventListener('pointerup', (e) => {
+  if (e.pointerType !== 'mouse') return;
   if (e.button === 0) game.mouse.down = false;
 });
 
@@ -427,6 +434,9 @@ function loop(now) {
 
   if (hudDirty) {
     syncHud();
+  }
+  if (touchControls) {
+    touchControls.syncFrame();
   }
   renderGame(ctx, game);
 

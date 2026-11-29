@@ -16,12 +16,16 @@
   margin: 0;
   padding: 0;
   user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+  -webkit-tap-highlight-color: transparent;
 }
 
 html, body {
   width: 100%;
   height: 100%;
   overflow: hidden;
+  overscroll-behavior: none;
   background: radial-gradient(circle at 50% 35%, #160c2e 0%, #070510 70%);
   color: var(--text-main);
   font-family: "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
@@ -29,16 +33,17 @@ html, body {
 
 #app {
   width: 100vw;
-  height: 100vh;
+  height: 100dvh;
   display: flex;
   align-items: center;
   justify-content: center;
+  touch-action: none;
 }
 
 #game-shell {
   position: relative;
-  width: min(100vw, calc(100vh * 16 / 9));
-  height: min(100vh, calc(100vw * 9 / 16));
+  width: min(100vw, calc(100dvh * 16 / 9));
+  height: min(100dvh, calc(100vw * 9 / 16));
   max-width: 1440px;
   max-height: 810px;
   border: 2px solid rgba(0, 245, 255, 0.35);
@@ -49,13 +54,16 @@ html, body {
   border-radius: 10px;
   overflow: hidden;
   background: #090612;
+  touch-action: none;
 }
 
 #game-canvas {
   width: 100%;
   height: 100%;
   display: block;
+  object-fit: contain;
   cursor: crosshair;
+  touch-action: none;
 }
 
 .hidden {
@@ -824,4 +832,559 @@ html, body {
 .modal-actions {
   display: flex;
   gap: 14px;
+  flex-wrap: wrap;
+  justify-content: center;
+}
+
+.icon-btn.active-toggle {
+  border-color: var(--neon-cyan);
+  color: var(--neon-cyan);
+  box-shadow: 0 0 10px rgba(0, 245, 255, 0.38);
+}
+
+/* =========================================================
+   MOBILE TWIN-STICK VIRTUAL CONTROLS
+   ========================================================= */
+#touch-controls {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 22;
+}
+
+.touch-left {
+  position: absolute;
+  left: max(18px, env(safe-area-inset-left));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  pointer-events: auto;
+}
+
+.touch-right {
+  position: absolute;
+  right: max(18px, env(safe-area-inset-right));
+  bottom: max(18px, env(safe-area-inset-bottom));
+  width: 220px;
+  height: 205px;
+  pointer-events: none;
+}
+
+.virtual-stick {
+  position: relative;
+  width: 122px;
+  height: 122px;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(14, 12, 34, 0.32) 0%, rgba(10, 8, 28, 0.62) 100%);
+  border: 2px solid rgba(0, 245, 255, 0.42);
+  box-shadow: 0 0 18px rgba(0, 245, 255, 0.16), inset 0 0 16px rgba(0, 245, 255, 0.1);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: none;
+  pointer-events: auto;
+  transition: border-color 0.12s ease, box-shadow 0.12s ease;
+}
+
+.virtual-stick.active {
+  border-color: var(--neon-cyan);
+  box-shadow: 0 0 24px rgba(0, 245, 255, 0.42), inset 0 0 20px rgba(0, 245, 255, 0.22);
+}
+
+.aim-stick {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  width: 114px;
+  height: 114px;
+  border-color: rgba(255, 42, 133, 0.5);
+  box-shadow: 0 0 18px rgba(255, 42, 133, 0.18), inset 0 0 16px rgba(255, 42, 133, 0.12);
+}
+
+.aim-stick.active {
+  border-color: var(--neon-pink);
+  box-shadow: 0 0 26px rgba(255, 42, 133, 0.52), inset 0 0 20px rgba(255, 42, 133, 0.24);
+}
+
+.stick-ring {
+  position: absolute;
+  inset: 12px;
+  border-radius: 50%;
+  border: 1px dashed rgba(255, 255, 255, 0.18);
+  pointer-events: none;
+}
+
+.stick-dir-hint {
+  position: absolute;
+  font-size: 13px;
+  font-weight: 900;
+  color: rgba(0, 245, 255, 0.48);
+  pointer-events: none;
+}
+.stick-dir-hint.left { left: 10px; }
+.stick-dir-hint.right { right: 10px; }
+.stick-dir-hint.down { bottom: 7px; font-size: 11px; color: rgba(255, 214, 10, 0.65); }
+
+.aim-crosshair {
+  position: absolute;
+  font-size: 24px;
+  color: rgba(255, 42, 133, 0.34);
+  pointer-events: none;
+}
+
+.stick-knob {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 30%, #a5f3fc 0%, #00f5ff 45%, #0284c7 100%);
+  border: 2px solid rgba(255, 255, 255, 0.8);
+  box-shadow: 0 0 16px rgba(0, 245, 255, 0.68);
+  pointer-events: none;
+  will-change: transform;
+}
+
+.aim-knob {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 10px;
+  font-weight: 900;
+  letter-spacing: 0.5px;
+  color: #fff;
+  background: radial-gradient(circle at 35% 30%, #fda4af 0%, #ff2a85 52%, #9d174d 100%);
+  box-shadow: 0 0 16px rgba(255, 42, 133, 0.72);
+}
+
+.touch-action-arc {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.touch-btn {
+  position: absolute;
+  width: 54px;
+  height: 54px;
+  border-radius: 50%;
+  background: rgba(14, 10, 34, 0.78);
+  border: 2px solid rgba(255, 255, 255, 0.32);
+  color: #f8fafc;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: none;
+  box-shadow: 0 0 14px rgba(0, 0, 0, 0.45);
+  transition: transform 0.08s ease, box-shadow 0.12s ease, opacity 0.12s ease;
+}
+
+.touch-btn .tbtn-icon {
+  font-size: 15px;
+  font-weight: 900;
+  line-height: 1;
+}
+
+.touch-btn .tbtn-lbl {
+  font-size: 9px;
+  font-weight: 800;
+  letter-spacing: 0.4px;
+  opacity: 0.9;
+}
+
+.touch-btn.pressed {
+  transform: scale(0.9);
+}
+
+.touch-btn.cooldown {
+  opacity: 0.42;
+}
+
+/* Ergonomic arc around the bottom-right Aim Stick */
+.touch-btn.jump {
+  right: 122px;
+  bottom: 4px;
+  width: 60px;
+  height: 60px;
+  border-color: rgba(180, 255, 0, 0.78);
+  color: #ecfccb;
+  box-shadow: 0 0 16px rgba(180, 255, 0, 0.28);
+}
+
+.touch-btn.dash {
+  right: 132px;
+  bottom: 76px;
+  border-color: rgba(0, 245, 255, 0.75);
+  color: #cffafe;
+  box-shadow: 0 0 14px rgba(0, 245, 255, 0.25);
+}
+
+.touch-btn.interact {
+  right: 72px;
+  bottom: 126px;
+  border-color: rgba(168, 85, 247, 0.72);
+  color: #f3e8ff;
+}
+
+.touch-btn.interact.highlight {
+  border-color: var(--neon-gold);
+  background: rgba(56, 36, 12, 0.9);
+  color: #fef08a;
+  box-shadow: 0 0 22px rgba(255, 214, 10, 0.75);
+  animation: pulseInteract 1s ease-in-out infinite;
+}
+
+.touch-btn.bomb {
+  right: 6px;
+  bottom: 128px;
+  width: 48px;
+  height: 48px;
+  border-color: rgba(255, 123, 0, 0.72);
+  color: #ffedd5;
+}
+
+@keyframes pulseInteract {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.08); }
+}
+
+/* Reposition weapon deck & boss bar cleanly in touch mode */
+body.touch-mode #weapon-deck {
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: max(8px, env(safe-area-inset-bottom));
+  max-width: 44%;
+}
+
+body.touch-mode #boss-hud {
+  top: 48px;
+  bottom: auto;
+  width: min(360px, 44%);
+}
+
+/* Portrait Orientation Hint */
+.rotate-tip {
+  position: absolute;
+  inset: 0;
+  z-index: 50;
+  background: rgba(7, 5, 16, 0.88);
+  backdrop-filter: blur(8px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}
+
+.rotate-card {
+  max-width: 320px;
+  background: rgba(16, 12, 36, 0.96);
+  border: 1.5px solid var(--neon-cyan);
+  border-radius: 14px;
+  padding: 22px 20px;
+  text-align: center;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 10px;
+  box-shadow: 0 0 30px rgba(0, 245, 255, 0.25);
+}
+
+.rotate-icon {
+  font-size: 32px;
+  color: var(--neon-cyan);
+}
+
+.rotate-card h3 {
+  font-size: 16px;
+  color: var(--neon-gold);
+}
+
+.rotate-card p {
+  font-size: 12px;
+  line-height: 1.5;
+  color: #cbd5f5;
+}
+
+/* =========================================================
+   RESPONSIVE LAYOUT FOR MOBILE PHONES & TABLETS
+   ========================================================= */
+@media (max-width: 1024px), (max-height: 540px) {
+  #game-shell {
+    width: 100vw;
+    height: 100dvh;
+    max-width: none;
+    max-height: none;
+    border: none;
+    border-radius: 0;
+    box-shadow: none;
+  }
+
+  #hud {
+    padding: max(6px, env(safe-area-inset-top)) max(10px, env(safe-area-inset-right)) 6px max(10px, env(safe-area-inset-left));
+  }
+
+  .hud-left {
+    gap: 4px;
+    max-width: 52%;
+  }
+
+  .heart-icon {
+    font-size: 14px;
+  }
+
+  .dash-meter {
+    padding: 2px 6px;
+  }
+
+  .dash-track {
+    width: 34px;
+    height: 5px;
+  }
+
+  .res-pill {
+    padding: 1px 7px;
+    font-size: 10px;
+  }
+
+  .minimap-frame {
+    padding: 3px;
+  }
+
+  #minimap-canvas {
+    width: 108px;
+    height: 72px;
+  }
+
+  .minimap-caption {
+    display: none;
+  }
+
+  .floor-banner {
+    font-size: 10px;
+    padding: 2px 7px;
+  }
+
+  .room-tag {
+    font-size: 9px;
+  }
+
+  .icon-btn {
+    padding: 3px 6px;
+    font-size: 10px;
+  }
+
+  .weapon-slot {
+    min-width: 72px;
+    padding: 2px 6px;
+  }
+
+  .weapon-slot-name {
+    font-size: 10px;
+  }
+
+  #toast-banner {
+    top: 42px;
+    padding: 6px 14px;
+  }
+
+  .toast-title {
+    font-size: 13px;
+  }
+
+  .toast-desc {
+    font-size: 10px;
+  }
+
+  /* Compact overlays for landscape phones */
+  .overlay-screen {
+    padding: 14px 18px;
+    gap: 10px;
+    overflow-y: auto;
+    justify-content: flex-start;
+    touch-action: pan-y;
+  }
+
+  #screen-start,
+  #screen-pause,
+  #screen-gameover {
+    justify-content: center;
+  }
+
+  .eyebrow {
+    font-size: 9px;
+    letter-spacing: 3px;
+    margin-bottom: 2px;
+  }
+
+  .neon-title {
+    font-size: clamp(26px, 5.5vw, 44px);
+    letter-spacing: 3px;
+  }
+
+  .subtitle {
+    font-size: 11px;
+    letter-spacing: 2px;
+  }
+
+  .meta-badge {
+    padding: 3px 10px;
+    font-size: 10px;
+  }
+
+  .feature-grid {
+    gap: 8px;
+    width: min(760px, 96%);
+  }
+
+  .feat-card {
+    padding: 8px 10px;
+  }
+
+  .feat-k {
+    font-size: 11px;
+    margin-bottom: 2px;
+  }
+
+  .feat-v {
+    font-size: 10px;
+    line-height: 1.35;
+  }
+
+  .neon-btn {
+    padding: 9px 22px;
+    font-size: 13px;
+    letter-spacing: 1px;
+  }
+
+  .footer-tip {
+    font-size: 10px;
+  }
+
+  .modal-title {
+    font-size: 20px;
+    letter-spacing: 2px;
+  }
+
+  .draft-sub {
+    font-size: 10px;
+    margin-top: 2px;
+  }
+
+  .draft-cards {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    width: min(760px, 96%);
+  }
+
+  .draft-card {
+    padding: 10px 8px;
+    gap: 5px;
+  }
+
+  .draft-icon {
+    width: 36px;
+    height: 36px;
+    font-size: 18px;
+  }
+
+  .draft-name {
+    font-size: 13px;
+  }
+
+  .draft-desc {
+    font-size: 10px;
+    line-height: 1.35;
+  }
+
+  .build-grid {
+    grid-template-columns: 1fr 1fr;
+    gap: 10px;
+    max-height: 58dvh;
+    width: 96%;
+  }
+
+  .build-panel {
+    padding: 10px 12px;
+    touch-action: pan-y;
+  }
+
+  .pause-stats {
+    padding: 10px 16px;
+    gap: 6px 14px;
+    font-size: 11px;
+  }
+}
+
+@media (max-height: 440px) {
+  .feature-grid {
+    display: none;
+  }
+
+  .virtual-stick {
+    width: 104px;
+    height: 104px;
+  }
+
+  .aim-stick {
+    width: 98px;
+    height: 98px;
+  }
+
+  .stick-knob {
+    width: 40px;
+    height: 40px;
+  }
+
+  .touch-right {
+    width: 196px;
+    height: 180px;
+  }
+
+  .touch-btn {
+    width: 46px;
+    height: 46px;
+  }
+
+  .touch-btn.jump {
+    width: 52px;
+    height: 52px;
+    right: 106px;
+    bottom: 2px;
+  }
+
+  .touch-btn.dash {
+    right: 116px;
+    bottom: 64px;
+  }
+
+  .touch-btn.interact {
+    right: 64px;
+    bottom: 108px;
+  }
+
+  .touch-btn.bomb {
+    width: 42px;
+    height: 42px;
+    right: 6px;
+    bottom: 110px;
+  }
+}
+
+@media (max-width: 640px) and (orientation: portrait) {
+  .feature-grid,
+  .draft-cards,
+  .build-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .hud-actions {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    max-width: 170px;
+  }
+
+  body.touch-mode #weapon-deck {
+    bottom: 150px;
+    max-width: 90%;
+  }
 }
