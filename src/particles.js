@@ -127,7 +127,7 @@ export class ParticleSystem {
     });
   }
 
-  update(dt) {
+  update(dt, floorY = ROOM_BOTTOM) {
     for (let i = this.particles.length - 1; i >= 0; i--) {
       const p = this.particles[i];
       p.life -= dt;
@@ -152,8 +152,8 @@ export class ParticleSystem {
       c.x += c.vx * dt;
       c.y += c.vy * dt;
       c.rot += c.vrot * dt;
-      if (c.y > ROOM_BOTTOM - 3) {
-        c.y = ROOM_BOTTOM - 3;
+      if (c.y > floorY - 3) {
+        c.y = floorY - 3;
         c.vy = -c.vy * 0.42;
         c.vx *= 0.7;
         c.vrot *= 0.6;

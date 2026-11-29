@@ -1,8 +1,11 @@
 import { CANVAS_W, CANVAS_H, PHYSICS, RARITY, ROOM_LABELS } from './constants.js';
 import { audio } from './audio.js';
+import { initAssets } from './assets.js';
 import { SYNERGIES } from './items.js';
 import { PulseUndercityGame } from './game.js';
 import { renderGame, renderMinimap } from './renderer.js';
+
+initAssets();
 
 const canvas = document.getElementById('game-canvas');
 const ctx = canvas.getContext('2d');
@@ -17,8 +20,7 @@ const bombsEl = document.getElementById('hud-bombs');
 const petsEl = document.getElementById('hud-pets');
 const coresEl = document.getElementById('hud-cores');
 const comboEl = document.getElementById('hud-combo');
-const synergiesEl = document.getElementById('hud-synergies');
-const relicsEl = document.getElementById('hud-relics');
+const buildSummaryEl = document.getElementById('hud-build-summary');
 const weaponDeckEl = document.getElementById('weapon-deck');
 const floorEl = document.getElementById('hud-floor');
 const roomTagEl = document.getElementById('hud-room-type');
@@ -249,8 +251,9 @@ function syncHud() {
 
   coinsEl.textContent = String(p.coins);
   bombsEl.textContent = String(p.bombs);
-  petsEl.textContent = `${p.eggs.length}蛋 / ${p.pets.length}宠`;
+  petsEl.textContent = `${p.eggs.length}蛋/${p.pets.length}宠`;
   coresEl.textContent = String(game.meta.pulseCores);
+  buildSummaryEl.textContent = `★${p.activeSynergies.length} ◈${p.relics.length}`;
 
   if (game.combo.count >= 2) {
     comboEl.classList.remove('hidden');
@@ -258,14 +261,6 @@ function syncHud() {
   } else {
     comboEl.classList.add('hidden');
   }
-
-  synergiesEl.innerHTML = p.activeSynergies
-    .map((s) => `<span class="synergy-chip" title="${s.desc}">★ ${s.name}</span>`)
-    .join('');
-
-  relicsEl.innerHTML = p.relics
-    .map((r) => `<span class="relic-chip" title="${r.desc}">${r.icon} ${r.name}</span>`)
-    .join('');
 
   const canDrop = p.weapons.length > 1;
   weaponDeckEl.innerHTML = p.weapons
@@ -356,8 +351,10 @@ document.addEventListener('visibilitychange', () => {
 
 canvas.addEventListener('mousemove', (e) => {
   const rect = canvas.getBoundingClientRect();
-  game.mouse.x = ((e.clientX - rect.left) / rect.width) * CANVAS_W;
-  game.mouse.y = ((e.clientY - rect.top) / rect.height) * CANVAS_H;
+  game.mouse.screenX = ((e.clientX - rect.left) / rect.width) * CANVAS_W;
+  game.mouse.screenY = ((e.clientY - rect.top) / rect.height) * CANVAS_H;
+  game.mouse.worldX = game.mouse.screenX + game.camera.x;
+  game.mouse.worldY = game.mouse.screenY + game.camera.y;
 });
 
 canvas.addEventListener('mousedown', (e) => {
@@ -404,6 +401,7 @@ bindClick('btn-restart-pause', () => game.startGame());
 bindClick('btn-retry', () => game.startGame());
 bindClick('btn-pause', () => game.togglePause());
 bindClick('btn-build', () => game.toggleBuildInspector());
+bindClick('hud-build-summary', () => game.toggleBuildInspector());
 bindClick('btn-close-build', () => game.toggleBuildInspector());
 bindClick('btn-reroll', () => game.rerollDraft());
 

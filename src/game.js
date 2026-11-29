@@ -1,10 +1,6 @@
 import {
   CANVAS_W,
   CANVAS_H,
-  ROOM_LEFT,
-  ROOM_RIGHT,
-  ROOM_TOP,
-  ROOM_BOTTOM,
   PHYSICS,
   COLORS,
   ROOM_TYPES,
@@ -31,7 +27,14 @@ export class PulseUndercityGame {
     this.particles = new ParticleSystem();
     this.keys = new Set();
     this.lastMoveDir = 0;
-    this.mouse = { x: CANVAS_W * 0.65, y: CANVAS_H * 0.5, down: false };
+    this.camera = { x: 0, y: 0 };
+    this.mouse = {
+      screenX: CANVAS_W * 0.65,
+      screenY: CANVAS_H * 0.5,
+      worldX: CANVAS_W * 0.65,
+      worldY: CANVAS_H * 0.5,
+      down: false,
+    };
     this.time = 0;
     this.hitstop = 0;
     this.shake = { mag: 0 };
@@ -69,10 +72,10 @@ export class PulseUndercityGame {
     this.combo = { count: 0, timer: 0 };
 
     this.player = {
-      x: CANVAS_W / 2 - 15,
-      y: 410 - 46,
-      w: 30,
-      h: 44,
+      x: 700,
+      y: 400,
+      w: 32,
+      h: 48,
       vx: 0,
       vy: 0,
       hp: 6,
@@ -131,7 +134,6 @@ export class PulseUndercityGame {
     this.enemyBullets = [];
     this.bombs = [];
     this.doorCooldown = 0.45;
-    this.portalDelay = 0;
     this.bladeHitCooldowns = new WeakMap();
     this.laserHitCooldowns = new WeakMap();
 
@@ -140,25 +142,54 @@ export class PulseUndercityGame {
     this.callbacks.onHudDirty();
   }
 
+  snapCamera() {
+    const p = this.player;
+    const tx = p.x + p.w / 2 - CANVAS_W / 2;
+    const ty = p.y + p.h / 2 - CANVAS_H / 2;
+    this.camera.x = Math.max(0, Math.min(Math.max(0, this.room.width - CANVAS_W), tx));
+    this.camera.y = Math.max(0, Math.min(Math.max(0, this.room.height - CANVAS_H), ty));
+    this.mouse.worldX = this.mouse.screenX + this.camera.x;
+    this.mouse.worldY = this.mouse.screenY + this.camera.y;
+  }
+
+  updateCamera(dt) {
+    const p = this.player;
+    const lookX = (this.mouse.screenX - CANVAS_W / 2) * 0.14;
+    const lookY = (this.mouse.screenY - CANVAS_H / 2) * 0.1;
+    const targetX = p.x + p.w / 2 - CANVAS_W / 2 + lookX;
+    const targetY = p.y + p.h / 2 - CANVAS_H / 2 + lookY;
+    const maxX = Math.max(0, this.room.width - CANVAS_W);
+    const maxY = Math.max(0, this.room.height - CANVAS_H);
+    const clampedX = Math.max(0, Math.min(maxX, targetX));
+    const clampedY = Math.max(0, Math.min(maxY, targetY));
+
+    const smooth = Math.min(1, dt * 8.5);
+    this.camera.x += (clampedX - this.camera.x) * smooth;
+    this.camera.y += (clampedY - this.camera.y) * smooth;
+    this.mouse.worldX = this.mouse.screenX + this.camera.x;
+    this.mouse.worldY = this.mouse.screenY + this.camera.y;
+  }
+
   loadFloor(floorNum) {
     const ownedIds = this.player.relics.map((r) => r.id);
     this.floor = generateFloor(floorNum, ownedIds);
     this.room = this.floor.rooms.get(this.floor.startId);
     this.room.visited = true;
-    this.player.x = CANVAS_W / 2 - this.player.w / 2;
-    this.player.y = 410 - this.player.h - 2;
+    this.player.x = this.room.width / 2 - this.player.w / 2;
+    this.player.y = this.room.bottom - 270 - this.player.h - 2;
     this.player.vx = 0;
     this.player.vy = 0;
     this.player.dashTimer = 0;
     this.player.pendingDoubleTap = 0;
+    this.player.invuln = 1.4;
     this.hitstop = 0;
     this.doorCooldown = 0.45;
-    this.portalDelay = 0;
     this.bullets = [];
     this.enemyBullets = [];
     this.bombs = [];
     this.particles.clear();
     this.transitionAlpha = 0.85;
+    this.snapCamera();
 
     if (floorNum > this.meta.bestFloor) {
       this.meta.bestFloor = floorNum;
@@ -167,7 +198,7 @@ export class PulseUndercityGame {
 
     this.callbacks.onToast(
       `第 ${floorNum} 层 · ${this.floor.theme.name}`,
-      floorNum === 1 ? '左侧脉冲终端可 3 选 1 改造；探索事件房(✦)与试炼房(⚔)！' : '敌人全面强化，继续深入脉冲夜城！'
+      floorNum === 1 ? '大地图镜头开启！左侧终端可 3 选 1 改造，去探索事件房(✦)与试炼房(⚔)！' : '进入更深层街区，敌军规模与强度全面升级！'
     );
     this.callbacks.onHudDirty();
   }
@@ -256,7 +287,6 @@ export class PulseUndercityGame {
     this.callbacks.onHudDirty();
   }
 
-  // Unequip / Drop weapon onto room floor (can pick back up with E!)
   dropWeapon(idx = this.player.weaponIndex) {
     const p = this.player;
     if (p.weapons.length <= 1) {
@@ -267,7 +297,7 @@ export class PulseUndercityGame {
     const [removed] = p.weapons.splice(idx, 1);
     p.weaponIndex = Math.min(p.weaponIndex, p.weapons.length - 1);
     this.room.droppedWeapons.push({
-      x: Math.max(ROOM_LEFT + 32, Math.min(ROOM_RIGHT - 32, p.x + p.w / 2)),
+      x: Math.max(this.room.left + 32, Math.min(this.room.right - 32, p.x + p.w / 2)),
       y: p.y + p.h - 18,
       weapon: removed,
     });
@@ -278,7 +308,6 @@ export class PulseUndercityGame {
     return true;
   }
 
-  // Salvage / Dismantle weapon into Gold right from Build Inspector!
   salvageWeapon(idx) {
     const p = this.player;
     if (p.weapons.length <= 1) return false;
@@ -322,7 +351,7 @@ export class PulseUndercityGame {
       if (code === 'KeyW' || code === 'Space' || code === 'ArrowUp') {
         this.player.jumpBuffer = 0.13;
       } else if (code === 'KeyS' || code === 'ArrowDown') {
-        this.player.dropTimer = 0.22;
+        this.player.dropTimer = 0.24;
       } else if (code === 'ShiftLeft' || code === 'ShiftRight' || code === 'KeyC') {
         this.tryDash();
       } else if (code === 'KeyQ') {
@@ -362,10 +391,17 @@ export class PulseUndercityGame {
     const pcx = p.x + p.w / 2;
     const pcy = p.y + p.h / 2;
 
-    // 1. Dropped Weapons on Floor
+    // 1. Next-Floor Boss Portal (Explicit E press — no accidental touch warp!)
+    if (this.room.portal && Math.hypot(pcx - this.room.portal.x, pcy - this.room.portal.y) < 82) {
+      audio.playPortal();
+      this.loadFloor(this.floor.floorNum + 1);
+      return true;
+    }
+
+    // 2. Dropped Weapons on Floor
     for (let i = 0; i < (this.room.droppedWeapons || []).length; i++) {
       const dw = this.room.droppedWeapons[i];
-      if (Math.hypot(pcx - dw.x, pcy - dw.y) < 64) {
+      if (Math.hypot(pcx - dw.x, pcy - dw.y) < 68) {
         this.room.droppedWeapons.splice(i, 1);
         p.weapons.push(dw.weapon);
         p.weaponIndex = p.weapons.length - 1;
@@ -377,33 +413,33 @@ export class PulseUndercityGame {
       }
     }
 
-    // 2. Upgrade Terminals
+    // 3. Upgrade Terminals
     for (const term of this.room.terminals) {
-      if (!term.used && Math.hypot(pcx - term.x, pcy - term.y) < 82) {
+      if (!term.used && Math.hypot(pcx - term.x, pcy - term.y) < 84) {
         this.openDraft(term);
         return true;
       }
     }
 
-    // 3. Event Node (Blood Altar / Gacha / Vault Hack)
+    // 4. Event Node
     if (this.room.eventNode && this.room.eventNode.usesLeft > 0) {
       const ev = this.room.eventNode;
-      if (Math.hypot(pcx - ev.x, pcy - ev.y) < 84) {
+      if (Math.hypot(pcx - ev.x, pcy - ev.y) < 86) {
         this.triggerEventNode(ev);
         return true;
       }
     }
 
-    // 4. Challenge Arena Trial Pillar
+    // 5. Challenge Arena Trial Pillar
     if (this.room.trialPillar && this.room.trialPillar.state === 'idle') {
       const tp = this.room.trialPillar;
-      if (Math.hypot(pcx - tp.x, pcy - tp.y) < 84) {
+      if (Math.hypot(pcx - tp.x, pcy - tp.y) < 86) {
         this.startChallengeTrial(tp);
         return true;
       }
     }
 
-    // 5. Shop items
+    // 6. Shop items
     return this.tryBuyNearestShopItem();
   }
 
@@ -430,13 +466,13 @@ export class PulseUndercityGame {
       audio.playTerminal();
       this.particles.burst(ev.x, ev.y + 10, COLORS.pink, 20, 260, 4, 0.45);
       const roll = Math.random();
-      if (roll < 0.30) {
+      if (roll < 0.3) {
         this.spawnPickup(ev.x, ev.y, 'egg');
         this.callbacks.onToast('扭蛋中奖：神秘宠物蛋！', '清房后孵化为战斗宠物！');
       } else if (roll < 0.56) {
         const rel = pickRandomRelic(p.relics.map((r) => r.id));
         this.grantRelic(rel);
-      } else if (roll < 0.80) {
+      } else if (roll < 0.8) {
         this.spawnPickup(ev.x - 16, ev.y, 'shield');
         this.spawnPickup(ev.x + 16, ev.y, 'heart');
         this.callbacks.onToast('扭蛋补给包！', '掉落全息护盾与生命红心！');
@@ -444,7 +480,6 @@ export class PulseUndercityGame {
         const w = WEAPONS[Math.floor(Math.random() * WEAPONS.length)];
         this.grantWeapon(w);
       } else {
-        // Cheeky live grenade!
         this.bombs.push({ x: ev.x, y: ev.y - 10, vx: (Math.random() - 0.5) * 180, vy: -240, fuse: 1.0 });
         this.callbacks.onToast('哎呀！抽中了一颗哑火手雷！', '快闪开！！');
       }
@@ -459,8 +494,8 @@ export class PulseUndercityGame {
 
       if (Math.random() < 0.55) {
         this.room.terminals.push({
-          x: ev.x + 130,
-          y: 525 - 44,
+          x: ev.x + 135,
+          y: this.room.bottom - 150 - 44,
           label: '骇入战利品终端 [3选1]',
           used: false,
           rerolls: 1,
@@ -469,15 +504,32 @@ export class PulseUndercityGame {
       } else {
         this.room.locked = true;
         this.room.cleared = false;
-        for (let i = 0; i < 3; i++) {
-          this.room.enemies.push(
-            createEnemy('turret', ROOM_LEFT + 220 + i * 320, 180, this.floor.floorNum, i === 1)
-          );
-        }
-        this.callbacks.onToast('⚠ 触发安保警报！', '已夺取脉冲核心，击败 3 台安保无人机解锁出口！');
+        this.spawnSafeEnemy('turret', this.room.left + 220, this.room.top + 180, false);
+        this.spawnSafeEnemy('shield_knight', this.room.right - 260, this.room.bottom - 200, true);
+        this.spawnSafeEnemy('sniper', this.room.right - 240, this.room.top + 160, false);
+        this.callbacks.onToast('⚠ 触发安保警报！', '已夺取脉冲核心，击败安保小队解锁出口！');
       }
       this.callbacks.onHudDirty();
     }
+  }
+
+  // Ensures every spawned enemy is at a fair distance away from player AND has 0.78s warp-in telegraph
+  spawnSafeEnemy(type, x, y, elite = false) {
+    const p = this.player;
+    const pcx = p.x + p.w / 2;
+    const pcy = p.y + p.h / 2;
+    let sx = Math.max(this.room.left + 80, Math.min(this.room.right - 120, x));
+    let sy = Math.max(this.room.top + 80, Math.min(this.room.bottom - 100, y));
+
+    if (Math.hypot(sx - pcx, sy - pcy) < 420) {
+      sx = pcx < this.room.width / 2
+        ? Math.min(this.room.right - 140, pcx + 480)
+        : Math.max(this.room.left + 120, pcx - 480);
+    }
+    const e = createEnemy(type, sx, sy, this.floor.floorNum, elite);
+    this.room.enemies.push(e);
+    this.particles.ring(sx + e.w / 2, sy + e.h / 2, elite ? 68 : 48, e.color, 0.4, 3);
+    return e;
   }
 
   startChallengeTrial(tp) {
@@ -487,20 +539,18 @@ export class PulseUndercityGame {
     this.room.cleared = false;
     audio.playBossRoar();
     this.spawnTrialWave(1);
-    this.callbacks.onToast('⚔ 超频试炼开启：第 1 / 2 波', '击败所有敌军迎战第 2 波并赢取双倍大奖！');
+    this.callbacks.onToast('⚔ 超频试炼开启：第 1 / 2 波', '大竞技场敌军正在折跃入场，做好战斗准备！');
     this.callbacks.onHudDirty();
   }
 
   spawnTrialWave(wave) {
-    const types = ['hopper', 'turret', 'dasher', 'caster'];
-    const count = wave === 1 ? 4 : 5;
+    const types = ['shield_knight', 'sniper', 'hopper', 'turret', 'dasher', 'caster'];
+    const count = wave === 1 ? 6 : 7;
     for (let i = 0; i < count; i++) {
       const t = types[(i + wave) % types.length];
-      const ex = ROOM_LEFT + 160 + (i * (ROOM_RIGHT - ROOM_LEFT - 320)) / Math.max(1, count - 1);
-      const ey = t === 'turret' || t === 'caster' ? 190 : 320;
-      const e = createEnemy(t, ex, ey, this.floor.floorNum, i === 0);
-      this.room.enemies.push(e);
-      this.particles.ring(ex + 18, ey + 18, 56, e.color, 0.35, 3);
+      const ex = this.room.left + 180 + (i * (this.room.right - this.room.left - 360)) / Math.max(1, count - 1);
+      const ey = t === 'turret' || t === 'caster' || t === 'sniper' ? this.room.top + 180 : this.room.bottom - 260;
+      this.spawnSafeEnemy(t, ex, ey, i === 0 || (wave === 2 && i === count - 1));
     }
   }
 
@@ -525,7 +575,7 @@ export class PulseUndercityGame {
     if (this.keys.has('KeyA') || this.keys.has('ArrowLeft')) dir -= 1;
     if (this.keys.has('KeyD') || this.keys.has('ArrowRight')) dir += 1;
     if (dir === 0) {
-      dir = this.mouse.x >= p.x + p.w / 2 ? 1 : -1;
+      dir = this.mouse.worldX >= p.x + p.w / 2 ? 1 : -1;
     }
     p.dashDir = dir;
     p.dashTimer = PHYSICS.DASH_DURATION;
@@ -542,12 +592,12 @@ export class PulseUndercityGame {
     p.bombs--;
     const cx = p.x + p.w / 2;
     const cy = p.y + p.h / 2;
-    const ang = Math.atan2(this.mouse.y - cy, this.mouse.x - cx);
+    const ang = Math.atan2(this.mouse.worldY - cy, this.mouse.worldX - cx);
     this.bombs.push({
       x: cx,
       y: cy,
-      vx: Math.cos(ang) * 460 + p.vx * 0.25,
-      vy: Math.sin(ang) * 460 - 140,
+      vx: Math.cos(ang) * 480 + p.vx * 0.25,
+      vy: Math.sin(ang) * 480 - 150,
       fuse: 1.1,
     });
     this.callbacks.onHudDirty();
@@ -562,13 +612,16 @@ export class PulseUndercityGame {
     this.bullets = [];
     this.enemyBullets = [];
     this.bombs = [];
-    this.player.x = CANVAS_W / 2 - 150;
-    this.player.y = ROOM_BOTTOM - this.player.h - 4;
+    // Safe landing on room center-left with 1.4s invulnerability!
+    this.player.x = this.room.width / 2 - 140;
+    this.player.y = this.room.bottom - this.player.h - 4;
     this.player.vx = 0;
     this.player.vy = 0;
     this.player.dashTimer = 0;
+    this.player.invuln = 1.4;
     this.doorCooldown = 0.45;
     this.transitionAlpha = 0.65;
+    this.snapCamera();
     audio.playPortal();
     this.particles.ring(this.player.x + 15, this.player.y + 22, 70, COLORS.cyan, 0.35, 4);
     this.callbacks.onHudDirty();
@@ -583,9 +636,6 @@ export class PulseUndercityGame {
     }
     if (this.shake.mag > 0) {
       this.shake.mag = Math.max(0, this.shake.mag - dt * 26);
-    }
-    if (this.portalDelay > 0) {
-      this.portalDelay = Math.max(0, this.portalDelay - dt);
     }
     if (this.combo.timer > 0) {
       this.combo.timer -= dt;
@@ -603,6 +653,7 @@ export class PulseUndercityGame {
 
     this.updateRoomGimmicks(dt);
     this.updatePlayer(dt);
+    this.updateCamera(dt);
     this.updateEggsPetsAndBlades(dt);
     this.updateBullets(dt);
     this.updateEnemyBullets(dt);
@@ -610,11 +661,10 @@ export class PulseUndercityGame {
     this.updateEnemies(dt);
     this.updatePickupsAndInteractables(dt);
     this.checkDoors();
-    this.particles.update(dt);
+    this.particles.update(dt, this.room.bottom);
   }
 
   updateRoomGimmicks(dt) {
-    // 1. Moving hover platforms
     for (const mp of this.room.movingPlatforms || []) {
       const prevX = mp.x;
       const prevY = mp.y;
@@ -624,12 +674,10 @@ export class PulseUndercityGame {
       mp.vy = dt > 0 ? (mp.y - prevY) / dt : 0;
     }
 
-    // 2. Jump pad flash decay
     for (const pad of this.room.jumpPads || []) {
       if (pad.flash > 0) pad.flash = Math.max(0, pad.flash - dt);
     }
 
-    // 3. Timed Pulse Lasers hazard check
     const p = this.player;
     for (const l of this.room.lasers || []) {
       if (getLaserState(l, this.time) !== 'active') continue;
@@ -638,7 +686,7 @@ export class PulseUndercityGame {
       }
       for (let ei = this.room.enemies.length - 1; ei >= 0; ei--) {
         const e = this.room.enemies[ei];
-        if (e.isBoss) continue;
+        if (e.isBoss || e.spawnDelay > 0) continue;
         const last = this.laserHitCooldowns.get(e) || 0;
         if (this.time - last > 0.35 && rectOverlap(e.x, e.y, e.w, e.h, l.x, l.y, l.w, l.h)) {
           this.laserHitCooldowns.set(e, this.time);
@@ -650,11 +698,10 @@ export class PulseUndercityGame {
 
   updatePlayer(dt) {
     const p = this.player;
-    // Defensive guard against any non-finite velocity/position
     if (!Number.isFinite(p.vx)) p.vx = 0;
     if (!Number.isFinite(p.vy)) p.vy = 0;
-    if (!Number.isFinite(p.x)) p.x = CANVAS_W / 2 - p.w / 2;
-    if (!Number.isFinite(p.y)) p.y = 360;
+    if (!Number.isFinite(p.x)) p.x = this.room.width / 2 - p.w / 2;
+    if (!Number.isFinite(p.y)) p.y = this.room.bottom - 200;
 
     if (p.invuln > 0) p.invuln = Math.max(0, p.invuln - dt);
     if (p.dashCooldown > 0) p.dashCooldown = Math.max(0, p.dashCooldown - dt);
@@ -682,13 +729,9 @@ export class PulseUndercityGame {
       const leftHeld = this.keys.has('KeyA') || this.keys.has('ArrowLeft');
       const rightHeld = this.keys.has('KeyD') || this.keys.has('ArrowRight');
       let move = 0;
-      if (leftHeld && rightHeld) {
-        move = this.lastMoveDir || 0;
-      } else if (leftHeld) {
-        move = -1;
-      } else if (rightHeld) {
-        move = 1;
-      }
+      if (leftHeld && rightHeld) move = this.lastMoveDir || 0;
+      else if (leftHeld) move = -1;
+      else if (rightHeld) move = 1;
 
       const maxSpd = PHYSICS.BASE_SPEED * p.mods.speedMult;
       if (move !== 0) {
@@ -721,7 +764,7 @@ export class PulseUndercityGame {
       }
     }
 
-    // Horizontal move + Solid Cover collision
+    // Horizontal move + Solid Cover
     p.x += p.vx * dt;
     for (const s of this.room.solids || []) {
       if (rectOverlap(p.x, p.y, p.w, p.h, s.x, s.y, s.w, s.h)) {
@@ -730,16 +773,16 @@ export class PulseUndercityGame {
         p.vx = 0;
       }
     }
-    if (p.x < ROOM_LEFT) {
-      p.x = ROOM_LEFT;
+    if (p.x < this.room.left) {
+      p.x = this.room.left;
       p.vx = 0;
     }
-    if (p.x + p.w > ROOM_RIGHT) {
-      p.x = ROOM_RIGHT - p.w;
+    if (p.x + p.w > this.room.right) {
+      p.x = this.room.right - p.w;
       p.vx = 0;
     }
 
-    // Vertical move + Platforms + Moving Platforms + Solid Tops
+    // Vertical move
     const prevBottom = p.y + p.h;
     p.y += p.vy * dt;
     p.grounded = false;
@@ -750,7 +793,7 @@ export class PulseUndercityGame {
         if (
           p.x + p.w > plat.x + 4 &&
           p.x < plat.x + plat.w - 4 &&
-          prevBottom <= plat.y + 14 &&
+          prevBottom <= plat.y + 16 &&
           p.y + p.h >= plat.y
         ) {
           p.y = plat.y - p.h;
@@ -758,9 +801,8 @@ export class PulseUndercityGame {
           p.grounded = true;
           p.coyote = 0.1;
           p.jumpsLeft = p.mods.maxJumps;
-          // Ride moving platform horizontally
           if (plat.vx) {
-            p.x = Math.max(ROOM_LEFT, Math.min(ROOM_RIGHT - p.w, p.x + plat.vx * dt));
+            p.x = Math.max(this.room.left, Math.min(this.room.right - p.w, p.x + plat.vx * dt));
           }
         }
       }
@@ -781,28 +823,31 @@ export class PulseUndercityGame {
       }
     }
 
-    if (p.y + p.h >= ROOM_BOTTOM) {
-      p.y = ROOM_BOTTOM - p.h;
+    if (p.y + p.h >= this.room.bottom) {
+      p.y = this.room.bottom - p.h;
       p.vy = 0;
       p.grounded = true;
       p.coyote = 0.1;
       p.jumpsLeft = p.mods.maxJumps;
     }
-    if (p.y < ROOM_TOP) {
-      p.y = ROOM_TOP;
+    if (p.y < this.room.top) {
+      p.y = this.room.top;
       p.vy = 0;
     }
 
-    // Neon Jump Pads!
-    for (const pad of this.room.jumpPads || []) {
-      if (rectOverlap(p.x + 2, p.y + p.h - 10, p.w - 4, 12, pad.x, pad.y - 2, pad.w, pad.h + 4)) {
-        p.vy = pad.power;
-        p.grounded = false;
-        p.jumpsLeft = p.mods.maxJumps;
-        pad.flash = 0.25;
-        audio.playJump(true);
-        this.particles.ring(pad.x + pad.w / 2, pad.y, 44, COLORS.lime, 0.25, 4);
-        this.particles.burst(pad.x + pad.w / 2, pad.y, COLORS.lime, 10, 220, 3, 0.3);
+    // Jump Pads (holding S / Down suppresses bounce cleanly!)
+    const holdingDown = this.keys.has('KeyS') || this.keys.has('ArrowDown');
+    if (!holdingDown) {
+      for (const pad of this.room.jumpPads || []) {
+        if (rectOverlap(p.x + 2, p.y + p.h - 10, p.w - 4, 12, pad.x, pad.y - 2, pad.w, pad.h + 4)) {
+          p.vy = pad.power;
+          p.grounded = false;
+          p.jumpsLeft = p.mods.maxJumps;
+          pad.flash = 0.25;
+          audio.playJump(true);
+          this.particles.ring(pad.x + pad.w / 2, pad.y, 44, COLORS.lime, 0.25, 4);
+          this.particles.burst(pad.x + pad.w / 2, pad.y, COLORS.lime, 10, 220, 3, 0.3);
+        }
       }
     }
 
@@ -824,7 +869,7 @@ export class PulseUndercityGame {
     const w = p.weapon;
     const cx = p.x + p.w / 2;
     const cy = p.y + p.h / 2 + 2;
-    const baseAngle = Math.atan2(this.mouse.y - cy, this.mouse.x - cx);
+    const baseAngle = Math.atan2(this.mouse.worldY - cy, this.mouse.worldX - cx);
     const facing = Math.cos(baseAngle) >= 0 ? 1 : -1;
 
     const lvDmgMult = 1 + (w.level - 1) * 0.28;
@@ -861,7 +906,7 @@ export class PulseUndercityGame {
         explosive: p.mods.explosive,
         chain: chainCount,
         frost: p.mods.frost,
-        life: 1.7,
+        life: 1.85,
         hitSet: new Set(),
       });
     }
@@ -880,8 +925,8 @@ export class PulseUndercityGame {
           this.bullets.push({
             x: cx,
             y: cy,
-            vx: Math.cos(mang) * 560,
-            vy: Math.sin(mang) * 560,
+            vx: Math.cos(mang) * 580,
+            vy: Math.sin(mang) * 580,
             r: 6,
             damage: Math.round(18 * p.mods.damageMult),
             color: COLORS.violet,
@@ -892,7 +937,7 @@ export class PulseUndercityGame {
             explosive: p.mods.explosive,
             chain: chainCount > 0 ? 1 : 0,
             frost: p.mods.frost,
-            life: 2.0,
+            life: 2.1,
             hitSet: new Set(),
           });
         }
@@ -981,6 +1026,7 @@ export class PulseUndercityGame {
 
         for (let ei = this.room.enemies.length - 1; ei >= 0; ei--) {
           const e = this.room.enemies[ei];
+          if (e.spawnDelay > 0) continue;
           const lastHit = this.bladeHitCooldowns.get(e) || 0;
           if (this.time - lastHit > 0.22 && circleRectHit(bx, by, 16, e.x, e.y, e.w, e.h)) {
             this.bladeHitCooldowns.set(e, this.time);
@@ -1022,20 +1068,20 @@ export class PulseUndercityGame {
 
       let hitWall = false;
       let bounced = false;
-      if (b.x - b.r < ROOM_LEFT || b.x + b.r > ROOM_RIGHT) {
+      if (b.x - b.r < this.room.left || b.x + b.r > this.room.right) {
         if (b.bounces > 0) {
           b.vx = -b.vx;
-          b.x = Math.max(ROOM_LEFT + b.r, Math.min(ROOM_RIGHT - b.r, b.x));
+          b.x = Math.max(this.room.left + b.r, Math.min(this.room.right - b.r, b.x));
           b.bounces--;
           bounced = true;
         } else {
           hitWall = true;
         }
       }
-      if (b.y - b.r < ROOM_TOP || b.y + b.r > ROOM_BOTTOM) {
+      if (b.y - b.r < this.room.top || b.y + b.r > this.room.bottom) {
         if (b.bounces > 0) {
           b.vy = -b.vy;
-          b.y = Math.max(ROOM_TOP + b.r, Math.min(ROOM_BOTTOM - b.r, b.y));
+          b.y = Math.max(this.room.top + b.r, Math.min(this.room.bottom - b.r, b.y));
           b.bounces--;
           bounced = true;
         } else {
@@ -1043,7 +1089,6 @@ export class PulseUndercityGame {
         }
       }
 
-      // Solid Cover Block collision for bullets
       if (!hitWall) {
         for (const s of this.room.solids || []) {
           if (circleRectHit(b.x, b.y, b.r, s.x, s.y, s.w, s.h)) {
@@ -1103,9 +1148,7 @@ export class PulseUndercityGame {
           c.flash = 0.08;
           audio.playHit();
           this.particles.burst(b.x, b.y, c.kind === 'barrel' ? COLORS.red : COLORS.gold, 5, 150, 3, 0.25);
-          if (c.hp <= 0) {
-            this.breakCrateOrBarrel(ci);
-          }
+          if (c.hp <= 0) this.breakCrateOrBarrel(ci);
           consumed = true;
           break;
         }
@@ -1117,13 +1160,24 @@ export class PulseUndercityGame {
 
       for (let ei = this.room.enemies.length - 1; ei >= 0; ei--) {
         const e = this.room.enemies[ei];
-        if (b.hitSet.has(e)) continue;
+        if (e.spawnDelay > 0 || b.hitSet.has(e)) continue;
         if (circleRectHit(b.x, b.y, b.r, e.x, e.y, e.w, e.h)) {
-          b.hitSet.add(e);
-
-          if (b.frost > 0) {
-            e.chillTimer = 2.6;
+          // Shield Knight Frontal Energy Shield Check! (Non-piercing frontal bullets get blocked!)
+          if (e.hasFrontShield && b.pierce <= 0) {
+            const bulletFromFront = (b.vx < 0 && e.facing > 0) || (b.vx > 0 && e.facing < 0);
+            if (bulletFromFront) {
+              audio.playHit();
+              this.particles.burst(b.x, b.y, '#00f5ff', 7, 190, 3, 0.22, 0);
+              this.particles.floatingText(e.x + e.w / 2, e.y - 8, '盾牌格挡!', '#38bdf8', 12);
+              if (b.explosive > 0) this.triggerMiniExplosion(b.x, b.y, Math.round(b.damage * 0.65), COLORS.orange, false);
+              if (b.chain > 0) this.triggerChainLightning(e, b.x, b.y, b.damage, b.chain);
+              consumed = true;
+              break;
+            }
           }
+
+          b.hitSet.add(e);
+          if (b.frost > 0) e.chillTimer = 2.6;
 
           const comboCrit = Math.min(0.2, this.combo.count * 0.03);
           const isCrit = Math.random() < this.player.mods.critChance + comboCrit;
@@ -1138,9 +1192,7 @@ export class PulseUndercityGame {
 
           this.damageEnemy(e, ei, finalDmg, b.x, b.y, isCrit ? COLORS.gold : b.color, isCrit);
 
-          if (b.chain > 0) {
-            this.triggerChainLightning(e, b.x, b.y, b.damage, b.chain);
-          }
+          if (b.chain > 0) this.triggerChainLightning(e, b.x, b.y, b.damage, b.chain);
 
           const infernoCrit = isCrit && this.player.activeSynergyIds.has('neon_inferno');
           if (b.explosive > 0 || infernoCrit) {
@@ -1177,10 +1229,10 @@ export class PulseUndercityGame {
     for (let j = 0; j < jumps; j++) {
       let nearest = null;
       let nearestIdx = -1;
-      let bestDist = 250;
+      let bestDist = 270;
       for (let ei = 0; ei < this.room.enemies.length; ei++) {
         const cand = this.room.enemies[ei];
-        if (visited.has(cand)) continue;
+        if (cand.spawnDelay > 0 || visited.has(cand)) continue;
         const d = Math.hypot(cand.x + cand.w / 2 - curX, cand.y + cand.h / 2 - curY);
         if (d < bestDist) {
           bestDist = d;
@@ -1203,12 +1255,13 @@ export class PulseUndercityGame {
   }
 
   triggerMiniExplosion(x, y, damage, color, isMega = false) {
-    const radius = isMega ? 128 : 82;
+    const radius = isMega ? 132 : 84;
     this.particles.ring(x, y, radius, color, 0.28, isMega ? 6 : 4);
     this.particles.burst(x, y, color, isMega ? 18 : 10, isMega ? 290 : 220, 3.8, 0.34);
 
     for (let ei = this.room.enemies.length - 1; ei >= 0; ei--) {
       const e = this.room.enemies[ei];
+      if (e.spawnDelay > 0) continue;
       if (Math.hypot(e.x + e.w / 2 - x, e.y + e.h / 2 - y) <= radius + e.w * 0.4) {
         this.damageEnemy(e, ei, damage, x, y, color, false);
       }
@@ -1258,10 +1311,10 @@ export class PulseUndercityGame {
       if (
         hitCover ||
         b.life <= 0 ||
-        b.x < ROOM_LEFT ||
-        b.x > ROOM_RIGHT ||
-        b.y < ROOM_TOP ||
-        b.y > ROOM_BOTTOM
+        b.x < this.room.left ||
+        b.x > this.room.right ||
+        b.y < this.room.top ||
+        b.y > this.room.bottom
       ) {
         if (hitCover) this.particles.burst(b.x, b.y, b.color, 4, 110, 2, 0.18, 0);
         this.enemyBullets.splice(i, 1);
@@ -1296,22 +1349,22 @@ export class PulseUndercityGame {
       b.x += b.vx * dt;
       b.y += b.vy * dt;
 
-      if (b.x < ROOM_LEFT + 10) {
-        b.x = ROOM_LEFT + 10;
+      if (b.x < this.room.left + 10) {
+        b.x = this.room.left + 10;
         b.vx = -b.vx * 0.6;
       }
-      if (b.x > ROOM_RIGHT - 10) {
-        b.x = ROOM_RIGHT - 10;
+      if (b.x > this.room.right - 10) {
+        b.x = this.room.right - 10;
         b.vx = -b.vx * 0.6;
       }
-      if (b.y > ROOM_BOTTOM - 10) {
-        b.y = ROOM_BOTTOM - 10;
+      if (b.y > this.room.bottom - 10) {
+        b.y = this.room.bottom - 10;
         b.vy = -b.vy * 0.45;
         b.vx *= 0.72;
       }
 
       if (b.fuse <= 0) {
-        this.explodeArea(b.x, b.y, 154, 105);
+        this.explodeArea(b.x, b.y, 160, 110);
         this.bombs.splice(i, 1);
       }
     }
@@ -1332,6 +1385,7 @@ export class PulseUndercityGame {
     }
     for (let ei = this.room.enemies.length - 1; ei >= 0; ei--) {
       const e = this.room.enemies[ei];
+      if (e.spawnDelay > 0) continue;
       if (Math.hypot(e.x + e.w / 2 - x, e.y + e.h / 2 - y) <= radius + e.w * 0.4) {
         this.damageEnemy(e, ei, damage, x, y, COLORS.gold, false);
       }
@@ -1347,13 +1401,12 @@ export class PulseUndercityGame {
         vy: Math.sin(ang) * spd,
         r,
         color,
-        life: 3.4,
+        life: 3.6,
       });
     };
 
     const spawnHelper = (type, x, y) => {
-      this.room.enemies.push(createEnemy(type, x, y, this.floor.floorNum, false));
-      this.particles.ring(x + 18, y + 18, 45, COLORS.cyan, 0.3, 3);
+      this.spawnSafeEnemy(type, x, y, false);
     };
 
     for (const c of this.room.crates) {
@@ -1365,6 +1418,7 @@ export class PulseUndercityGame {
       updateEnemy(e, dt, this.player, this.room, spawnEnemyBullet, this.particles, spawnHelper);
 
       if (
+        e.spawnDelay <= 0 &&
         rectOverlap(
           this.player.x + 4,
           this.player.y + 4,
@@ -1416,8 +1470,9 @@ export class PulseUndercityGame {
       this.particles.ring(cx, cy, e.isBoss ? 185 : e.elite ? 85 : 54, e.color, 0.35, e.isBoss ? 6 : 3);
 
       if (e.elite && e.affix?.id === 'splitter') {
-        for (const ox of [-28, 28]) {
+        for (const ox of [-32, 32]) {
           const child = createEnemy('hopper', cx + ox, cy - 10, this.floor.floorNum, false);
+          child.spawnDelay = 0.35;
           child.hp = Math.round(child.hp * 0.55);
           child.maxHp = child.hp;
           this.room.enemies.push(child);
@@ -1428,9 +1483,7 @@ export class PulseUndercityGame {
       for (let c = 0; c < coinCount; c++) {
         this.spawnPickup(cx, cy, 'coin');
       }
-      if (e.elite) {
-        this.spawnPickup(cx, cy, 'core');
-      }
+      if (e.elite) this.spawnPickup(cx, cy, 'core');
       if (!e.isBoss && Math.random() < 0.16) this.spawnPickup(cx, cy, 'heart');
       if (!e.isBoss && Math.random() < 0.13) this.spawnPickup(cx, cy, 'egg');
 
@@ -1438,7 +1491,21 @@ export class PulseUndercityGame {
         this.onBossDefeated(cx, cy);
       }
 
-      // Challenge Trial Wave 1 -> Wave 2 transition!
+      // Combat Room Reinforcement Wave 2!
+      if (
+        this.room.type === ROOM_TYPES.COMBAT &&
+        !this.room.wave2Triggered &&
+        this.room.wave2Spawns?.length > 0 &&
+        this.room.enemies.length <= 2
+      ) {
+        this.room.wave2Triggered = true;
+        for (const s of this.room.wave2Spawns) {
+          this.spawnSafeEnemy(s.type, s.x, s.y, s.elite);
+        }
+        this.callbacks.onToast('⚡ 敌军增援折跃进场！', '注意盾卫正面格挡与狙击手激光瞄准！');
+      }
+
+      // Challenge Trial Wave 1 -> Wave 2
       if (
         this.room.trialPillar &&
         this.room.trialPillar.state === 'active' &&
@@ -1453,17 +1520,18 @@ export class PulseUndercityGame {
           return;
         } else {
           this.room.trialPillar.state = 'done';
+          const ty = this.room.bottom - 290;
           this.room.terminals.push({
-            x: CANVAS_W / 2,
-            y: 385 - 44,
+            x: this.room.width / 2,
+            y: ty - 44,
             label: '试炼冠军终端 [3选1]',
             used: false,
             rerolls: 1,
           });
-          this.spawnPickup(CANVAS_W / 2 - 40, 385, 'core');
-          this.spawnPickup(CANVAS_W / 2 + 40, 385, 'core');
-          this.spawnPickup(CANVAS_W / 2, 385, 'egg');
-          this.callbacks.onToast('🏆 超频试炼征服成功！', '上方平台已解锁冠军 3 选 1 终端与双倍核心！');
+          this.spawnPickup(this.room.width / 2 - 40, ty, 'core');
+          this.spawnPickup(this.room.width / 2 + 40, ty, 'core');
+          this.spawnPickup(this.room.width / 2, ty, 'egg');
+          this.callbacks.onToast('🏆 超频试炼征服成功！', '中央平台已解锁冠军 3 选 1 终端与双倍核心！');
         }
       }
 
@@ -1477,16 +1545,14 @@ export class PulseUndercityGame {
   onBossDefeated(cx, cy) {
     this.stats.floorsCleared++;
     this.enemyBullets = [];
-    // Clear any leftover phase-2 helper turrets cleanly when boss is defeated
     this.room.enemies = [];
     this.room.locked = false;
     this.room.cleared = true;
     this.player.dashTimer = 0;
-    this.portalDelay = 1.0;
 
     this.room.terminals.push({
-      x: CANVAS_W / 2 - 130,
-      y: ROOM_BOTTOM - 44,
+      x: this.room.width / 2 - 150,
+      y: this.room.bottom - 44,
       label: '首领超频终端 [3选1]',
       used: false,
       rerolls: 1,
@@ -1495,9 +1561,9 @@ export class PulseUndercityGame {
     this.spawnPickup(cx + 22, cy, 'core');
     this.spawnPickup(cx - 22, cy, 'egg');
     this.spawnPickup(cx, cy, 'shield');
-    this.room.portal = { x: CANVAS_W / 2 + 150, y: ROOM_BOTTOM - 58 };
+    this.room.portal = { x: this.room.width / 2 + 165, y: this.room.bottom - 58 };
     saveMeta(this.meta);
-    this.callbacks.onToast('首领已击溃！', '开启左侧 3 选 1 终端，拾取脉冲核心后踏入右侧传送门！');
+    this.callbacks.onToast('首领已击溃！', '开启左侧终端拾取战利品后，走到右侧传送门按 E 进入下一层！');
     this.callbacks.onBossUpdate(null);
   }
 
@@ -1507,13 +1573,13 @@ export class PulseUndercityGame {
     this.stats.roomsCleared++;
     audio.playDoorUnlock();
 
-    const cx = CANVAS_W / 2;
-    const cy = ROOM_BOTTOM - 36;
+    const cx = this.room.width / 2;
+    const cy = this.room.bottom - 36;
 
     if (this.room.isEliteRoom) {
       this.room.terminals.push({
         x: cx,
-        y: ROOM_BOTTOM - 44,
+        y: this.room.bottom - 44,
         label: '精英悬赏终端 [3选1]',
         used: false,
         rerolls: 1,
@@ -1576,7 +1642,7 @@ export class PulseUndercityGame {
     const cy = c.y + c.h / 2;
 
     if (c.kind === 'barrel') {
-      this.explodeArea(cx, cy, 165, 110);
+      this.explodeArea(cx, cy, 175, 115);
       return;
     }
 
@@ -1639,7 +1705,7 @@ export class PulseUndercityGame {
     const pcx = p.x + p.w / 2;
     const pcy = p.y + p.h / 2;
     const hasMagnet = p.pets.some((pt) => pt.type.id === 'magnet_wisp');
-    const magnetRange = hasMagnet ? 360 : 100;
+    const magnetRange = hasMagnet ? 400 : 105;
 
     for (let i = this.room.pickups.length - 1; i >= 0; i--) {
       const it = this.room.pickups[i];
@@ -1648,16 +1714,16 @@ export class PulseUndercityGame {
       it.y += it.vy * dt;
       it.vx *= 0.94;
 
-      if (it.x < ROOM_LEFT + 12) it.x = ROOM_LEFT + 12;
-      if (it.x > ROOM_RIGHT - 12) it.x = ROOM_RIGHT - 12;
-      if (it.y > ROOM_BOTTOM - 16) {
-        it.y = ROOM_BOTTOM - 16;
+      if (it.x < this.room.left + 12) it.x = this.room.left + 12;
+      if (it.x > this.room.right - 12) it.x = this.room.right - 12;
+      if (it.y > this.room.bottom - 16) {
+        it.y = this.room.bottom - 16;
         it.vy = 0;
       }
 
       const dist = Math.hypot(pcx - it.x, pcy - it.y);
       if (dist < magnetRange) {
-        const pull = hasMagnet ? 540 : 290;
+        const pull = hasMagnet ? 560 : 290;
         it.x += ((pcx - it.x) / (dist || 1)) * pull * dt;
         it.y += ((pcy - it.y) / (dist || 1)) * pull * dt;
       }
@@ -1667,15 +1733,6 @@ export class PulseUndercityGame {
         this.room.pickups.splice(i, 1);
       }
     }
-
-    if (
-      this.room.portal &&
-      this.portalDelay <= 0 &&
-      Math.hypot(pcx - this.room.portal.x, pcy - this.room.portal.y) < 46
-    ) {
-      audio.playPortal();
-      this.loadFloor(this.floor.floorNum + 1);
-    }
   }
 
   tryBuyNearestShopItem() {
@@ -1684,7 +1741,7 @@ export class PulseUndercityGame {
     const pcy = p.y + p.h / 2;
     for (const s of this.room.shopItems) {
       if (s.bought) continue;
-      if (Math.hypot(pcx - s.x, pcy - s.y) < 68) {
+      if (Math.hypot(pcx - s.x, pcy - s.y) < 70) {
         if (p.coins < s.price) {
           this.particles.floatingText(s.x, s.y - 30, '金币不足!', COLORS.red, 14);
           return true;
@@ -1824,7 +1881,7 @@ export class PulseUndercityGame {
     const p = this.player;
 
     for (const [dir, targetId] of Object.entries(this.room.doors)) {
-      const rect = getDoorRect(dir);
+      const rect = getDoorRect(dir, this.room);
       const trigger = {
         x: rect.x - (dir === 'right' ? 14 : 0),
         y: rect.y - (dir === 'down' ? 14 : 0),
@@ -1850,46 +1907,48 @@ export class PulseUndercityGame {
     this.bullets = [];
     this.enemyBullets = [];
     this.bombs = [];
-    this.doorCooldown = 0.35;
+    this.doorCooldown = 0.4;
     this.transitionAlpha = 0.55;
 
     const p = this.player;
     p.dashTimer = 0;
-    const midX = CANVAS_W / 2 - p.w / 2;
-    const midY = CANVAS_H / 2 + 40 - p.h / 2;
+    p.invuln = 1.4; // Generous entry protection so you NEVER take unfair entry damage!
+
+    const midX = this.room.width / 2 - p.w / 2;
+    const sideY = this.room.bottom - 165 - p.h / 2;
     if (enteredFromDir === 'left') {
-      p.x = ROOM_LEFT + 22;
-      p.y = midY;
+      p.x = this.room.left + 26;
+      p.y = sideY;
     } else if (enteredFromDir === 'right') {
-      p.x = ROOM_RIGHT - p.w - 22;
-      p.y = midY;
+      p.x = this.room.right - p.w - 26;
+      p.y = sideY;
     } else if (enteredFromDir === 'up') {
       p.x = midX;
-      p.y = ROOM_TOP + 22;
+      p.y = this.room.top + 26;
     } else {
       p.x = midX;
-      p.y = ROOM_BOTTOM - p.h - 22;
+      p.y = this.room.bottom - p.h - 26;
       p.vy = -260;
     }
+
+    this.snapCamera();
 
     if (!this.room.cleared) {
       this.room.locked = true;
       if (this.room.type === ROOM_TYPES.BOSS) {
-        const boss = createBoss(this.floor.floorNum);
+        const boss = createBoss(this.floor.floorNum, this.room);
         this.room.enemies = [boss];
         audio.playBossRoar();
         this.shake.mag = 10;
-        this.callbacks.onToast(boss.name, '街区首领降临！善用两侧绿色跳板躲避弹幕！');
+        this.callbacks.onToast(boss.name, '街区首领正在折跃降临！善用大场地与两侧跳板！');
         this.callbacks.onBossUpdate(boss);
       } else {
-        this.room.enemies = this.room.enemySpawns.map((s) =>
-          createEnemy(s.type, s.x, s.y, this.floor.floorNum, s.elite)
-        );
-        for (const e of this.room.enemies) {
-          this.particles.ring(e.x + e.w / 2, e.y + e.h / 2, e.elite ? 64 : 46, e.color, 0.35, 3);
+        this.room.enemies = [];
+        for (const s of this.room.enemySpawns) {
+          this.spawnSafeEnemy(s.type, s.x, s.y, s.elite);
         }
         if (this.room.isEliteRoom) {
-          this.callbacks.onToast('⚠ 精英封锁区', '击败金色精英怪掉落脉冲核心并解锁 3 选 1 悬赏终端！');
+          this.callbacks.onToast('⚠ 精英封锁区', '大型战区敌军折跃中！击败精英掉落脉冲核心并解锁 3 选 1 终端！');
         }
       }
     } else {
@@ -1908,7 +1967,7 @@ export class PulseUndercityGame {
     let best = null;
     let bestDist = Infinity;
     for (const e of this.room.enemies) {
-      if (excludeSet && excludeSet.has(e)) continue;
+      if (e.spawnDelay > 0 || (excludeSet && excludeSet.has(e))) continue;
       const d = Math.hypot(e.x + e.w / 2 - x, e.y + e.h / 2 - y);
       if (d < bestDist) {
         bestDist = d;

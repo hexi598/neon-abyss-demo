@@ -2,92 +2,109 @@ import {
   CANVAS_W,
   CANVAS_H,
   WALL,
-  ROOM_LEFT,
-  ROOM_RIGHT,
-  ROOM_TOP,
-  ROOM_BOTTOM,
   DOOR_W,
   DOOR_H,
   COLORS,
   ROOM_TYPES,
 } from './constants.js';
 import { getSprites } from './sprites.js';
+import { getAsset } from './assets.js';
+
+export function getDoorRect(dir, room) {
+  const W = room ? room.width : CANVAS_W;
+  const H = room ? room.height : CANVAS_H;
+  const midX = W / 2;
+  const midY = H - WALL - 165;
+  if (dir === 'left') return { x: 8, y: midY - DOOR_H / 2, w: WALL - 8, h: DOOR_H };
+  if (dir === 'right') return { x: W - WALL, y: midY - DOOR_H / 2, w: WALL - 8, h: DOOR_H };
+  if (dir === 'up') return { x: midX - DOOR_W / 2, y: 8, w: DOOR_W, h: WALL - 8 };
+  return { x: midX - DOOR_W / 2, y: H - WALL, w: DOOR_W, h: WALL - 8 };
+}
+
+export function getLaserState(laser, time) {
+  const t = ((time + laser.phase) % laser.period) / laser.period;
+  if (t < 0.48) return 'off';
+  if (t < 0.68) return 'warn';
+  return 'active';
+}
 
 export function renderGame(ctx, state) {
-  const { room, floor, player, bullets, enemyBullets, bombs, particles, time, shake, mouse } = state;
+  const { room, floor, player, bullets, enemyBullets, bombs, particles, time, shake, mouse, camera } = state;
   const sprites = getSprites();
 
   ctx.save();
   ctx.imageSmoothingEnabled = false;
 
-  if (shake.mag > 0.2) {
-    const sx = (Math.random() - 0.5) * shake.mag * 2;
-    const sy = (Math.random() - 0.5) * shake.mag * 2;
-    ctx.translate(sx, sy);
-  }
+  const sx = shake.mag > 0.2 ? (Math.random() - 0.5) * shake.mag * 2 : 0;
+  const sy = shake.mag > 0.2 ? (Math.random() - 0.5) * shake.mag * 2 : 0;
 
-  // 1. Rich Undercity Panorama, Rain, Skyline, Cables, Props & Walls
-  drawDungeonBackground(ctx, room, floor, sprites, time);
+  // 1. Parallax Pixel-Art Background (Screen-space parallax driven by camera!)
+  drawParallaxBackdrop(ctx, room, floor, camera, time);
 
-  // 2. Doors
+  // --- ENTER WORLD SPACE (Camera Transform) ---
+  ctx.save();
+  ctx.translate(Math.round(-camera.x + sx), Math.round(-camera.y + sy));
+
+  // 2. Room Interior Architecture, Props, Signs & Outer Walls
+  drawRoomInteriorAndWalls(ctx, room, floor, sprites, time);
+
+  // 3. Doors
   drawDoors(ctx, room, floor.rooms, time);
 
-  // 3. Platforms, Moving Lifts, Solid Cover, Jump Pads, Timed Lasers
+  // 4. Platforms, Moving Lifts, Solid Cover, Jump Pads, Timed Lasers
   drawPlatforms(ctx, room, floor.theme, time);
   drawSolids(ctx, room, floor.theme);
   drawJumpPads(ctx, room, time);
   drawLasers(ctx, room, time);
 
-  // 4. Shopkeeper NPC (in Shop Room)
+  // 5. Shopkeeper NPC
   if (room.type === ROOM_TYPES.SHOP) {
-    drawShopkeeper(ctx, sprites, time);
+    drawShopkeeper(ctx, room, sprites, time);
   }
 
-  // 5. Portal (if Boss defeated)
+  // 6. Boss Portal (with E-key prompt!)
   if (room.portal) {
-    drawPortal(ctx, room.portal, time);
+    drawPortal(ctx, room.portal, player, time);
   }
 
-  // 6. Crates & Explosive Barrels
+  // 7. Crates & Explosive Barrels
   drawCratesAndBarrels(ctx, room, sprites, time);
 
-  // 7. Terminals, Event Nodes, Trial Pillar, Shop Items & Dropped Weapons
+  // 8. Terminals, Event Nodes, Trial Pillar, Shop Items & Dropped Weapons
   drawTerminalsAndSpecials(ctx, room, player, sprites, time);
 
-  // 8. Pickups
+  // 9. Pickups
   drawPickups(ctx, room, time);
 
-  // 9. Particles / Casings / Lightning / Rings / Floating Text
+  // 10. Particles / Casings / Lightning / Rings / Floating Text
   particles.draw(ctx);
 
-  // 10. Trailing Eggs, Hatched Pets & Orbital Blades
+  // 11. Trailing Eggs, Hatched Pets & Orbital Blades
   drawEggsPetsAndBlades(ctx, player, time);
 
-  // 11. Enemies & Multi-Part Mecha Boss
+  // 12. Enemies & Boss (with Warp-in Telegraphs, Directional Shields & Sniper Lasers!)
   for (const e of room.enemies) {
     drawEnemy(ctx, e, sprites, time);
   }
 
-  // 12. Player (High-Detail Pixel Sprite + Unique Pixel Weapon)
+  // 13. Player (High-craft Pixel Hero + Unique Pixel Weapon!)
   drawPlayer(ctx, player, mouse, sprites, time);
 
-  // 13. Bombs
-  for (const b of bombs) {
-    drawBomb(ctx, b, time);
-  }
-
-  // 14. Projectiles
+  // 14. Bombs & Projectiles
+  for (const b of bombs) drawBomb(ctx, b, time);
   drawBullets(ctx, bullets, false);
   drawBullets(ctx, enemyBullets, true);
 
-  // 15. Reflective Wet Floor Glint
-  drawFloorReflection(ctx, player, floor.theme, time);
+  // 15. Reflective Floor Glow
+  drawFloorReflection(ctx, room, player, floor.theme, time);
 
-  // 16. Custom Neon Crosshair
-  drawCrosshair(ctx, mouse, player.weapon.color);
+  ctx.restore();
+  // --- EXIT WORLD SPACE ---
 
-  // 17. Subtle Vignette & Room transition flash
+  // 16. Screen-space Crosshair, Vignette & Transition Flash
+  drawCrosshair(ctx, mouse.screenX, mouse.screenY, player.weapon.color);
   drawVignette(ctx);
+
   if (state.transitionAlpha > 0.01) {
     ctx.fillStyle = `rgba(8, 4, 20, ${state.transitionAlpha})`;
     ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
@@ -96,120 +113,66 @@ export function renderGame(ctx, state) {
   ctx.restore();
 }
 
-function drawDungeonBackground(ctx, room, floor, sprites, time) {
+function drawParallaxBackdrop(ctx, room, floor, camera, time) {
+  const bgImg = room.type === ROOM_TYPES.BOSS ? getAsset('bgBoss') : getAsset('bgUndercity');
   const theme = floor.theme;
-  // Deep undercity gradient
-  const grad = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
-  grad.addColorStop(0, '#05030d');
-  grad.addColorStop(0.5, theme.tint);
-  grad.addColorStop(1, '#140b2a');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 
-  // Animated Cyberpunk Neon Rain / Data Streaks in distant skyline
+  if (bgImg) {
+    // Parallax pan across the room cleanly with subtle zoom for seamless edge margin
+    const maxCamX = Math.max(1, room.width - CANVAS_W);
+    const maxCamY = Math.max(1, room.height - CANVAS_H);
+    const px = (camera.x / maxCamX) * 110;
+    const py = (camera.y / maxCamY) * 56;
+    ctx.drawImage(bgImg, -px, -py, CANVAS_W + 120, CANVAS_H + 64);
+
+    // Floor theme color tint veil so different floors feel visually distinct while preserving detail
+    ctx.save();
+    ctx.fillStyle = theme.tint;
+    ctx.globalAlpha = room.type === ROOM_TYPES.BOSS ? 0.25 : 0.32;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+    ctx.restore();
+  } else {
+    const grad = ctx.createLinearGradient(0, 0, 0, CANVAS_H);
+    grad.addColorStop(0, '#05030d');
+    grad.addColorStop(0.55, theme.tint);
+    grad.addColorStop(1, '#140b2a');
+    ctx.fillStyle = grad;
+    ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
+  }
+
+  // Subtle falling neon rain streaks in background
   ctx.save();
   ctx.strokeStyle = theme.accent;
-  ctx.globalAlpha = 0.09;
+  ctx.globalAlpha = 0.08;
   ctx.lineWidth = 1;
-  for (let i = 0; i < 34; i++) {
-    const rx = ROOM_LEFT + ((i * 79 + time * 35) % (ROOM_RIGHT - ROOM_LEFT));
-    const ry = ROOM_TOP + ((i * 113 + time * 210) % (ROOM_BOTTOM - ROOM_TOP));
+  for (let i = 0; i < 28; i++) {
+    const rx = ((i * 93 - camera.x * 0.25 + time * 30) % CANVAS_W + CANVAS_W) % CANVAS_W;
+    const ry = ((i * 127 + time * 220) % CANVAS_H + CANVAS_H) % CANVAS_H;
     ctx.beginPath();
     ctx.moveTo(rx, ry);
-    ctx.lineTo(rx - 4, ry + 26);
+    ctx.lineTo(rx - 4, ry + 24);
     ctx.stroke();
   }
   ctx.restore();
+}
 
-  // Layered Distant Skyline Towers with Rooftop Beacons & Holo Billboards
-  ctx.save();
-  const buildings = [
-    [68, 285, 86, '24H'], [165, 225, 76, null], [252, 315, 102, null], [372, 205, 84, 'PULSE'],
-    [475, 275, 96, null], [595, 195, 90, null], [705, 285, 108, 'NET'], [835, 220, 84, null],
-    [940, 275, 98, null], [1055, 235, 96, 'BAR'], [1160, 295, 70, null],
-  ];
-  for (let i = 0; i < buildings.length; i++) {
-    const [bx, by, bw, sign] = buildings[i];
-    // Tower silhouette
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(15, 10, 34, 0.88)' : 'rgba(20, 14, 44, 0.82)';
-    ctx.fillRect(bx, by, bw, ROOM_BOTTOM - by);
-    // Rooftop antenna & blinking red beacon
-    ctx.fillStyle = 'rgba(70, 56, 120, 0.5)';
-    ctx.fillRect(bx + bw / 2 - 1, by - 18, 2, 18);
-    if (Math.sin(time * 3.5 + i * 1.3) > 0.2) {
-      ctx.fillStyle = i % 2 === 0 ? COLORS.pink : COLORS.cyan;
-      ctx.fillRect(bx + bw / 2 - 2, by - 20, 4, 4);
-    }
-    // Glowing windows
-    ctx.fillStyle = i % 2 === 0 ? 'rgba(0, 245, 255, 0.16)' : 'rgba(255, 42, 133, 0.15)';
-    for (let wy = by + 18; wy < ROOM_BOTTOM - 46; wy += 22) {
-      for (let wx = bx + 11; wx < bx + bw - 13; wx += 16) {
-        if (((wx * 3 + wy + i) % 5) !== 0) {
-          ctx.fillRect(wx, wy, 6, 9);
-        }
-      }
-    }
-    // Vertical holo billboard on select towers
-    if (sign) {
-      ctx.save();
-      ctx.globalAlpha = 0.26;
-      ctx.fillStyle = i % 3 === 0 ? theme.secondary : theme.accent;
-      ctx.fillRect(bx + bw - 16, by + 26, 12, 48);
-      ctx.fillStyle = '#090614';
-      ctx.font = '900 8px monospace';
-      ctx.textAlign = 'center';
-      ctx.fillText(sign[0], bx + bw - 10, by + 44);
-      ctx.fillText(sign[1] || '', bx + bw - 10, by + 56);
-      ctx.fillText(sign[2] || '', bx + bw - 10, by + 68);
-      ctx.restore();
-    }
-  }
-  ctx.restore();
+function drawRoomInteriorAndWalls(ctx, room, floor, sprites, time) {
+  const theme = floor.theme;
+  const W = room.width;
+  const H = room.height;
 
-  // Midground Horizontal Steel Catwalk Beam & Columns
-  ctx.fillStyle = 'rgba(28, 20, 58, 0.65)';
-  ctx.fillRect(ROOM_LEFT, ROOM_TOP + 62, ROOM_RIGHT - ROOM_LEFT, 10);
-  for (const px of [190, 470, 770, 1050]) {
-    ctx.fillStyle = 'rgba(20, 14, 44, 0.78)';
-    ctx.fillRect(px, ROOM_TOP, 36, ROOM_BOTTOM - ROOM_TOP);
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.05)';
-    ctx.fillRect(px + 2, ROOM_TOP, 3, ROOM_BOTTOM - ROOM_TOP);
-    ctx.save();
-    ctx.fillStyle = theme.secondary;
-    ctx.globalAlpha = 0.24;
-    ctx.shadowColor = theme.secondary;
-    ctx.shadowBlur = 12;
-    ctx.fillRect(px + 16, ROOM_TOP, 4, ROOM_BOTTOM - ROOM_TOP);
-    ctx.restore();
-  }
-
-  // Hanging Swaying Neon Power Cables across upper room
-  ctx.save();
-  ctx.strokeStyle = 'rgba(38, 28, 78, 0.9)';
-  ctx.lineWidth = 3;
-  const sway = Math.sin(time * 1.4) * 8;
-  for (const [x1, x2, sag] of [[ROOM_LEFT, 470, 58], [470, 770, 44], [770, ROOM_RIGHT, 62]]) {
-    ctx.beginPath();
-    ctx.moveTo(x1, ROOM_TOP + 18);
-    ctx.quadraticCurveTo((x1 + x2) / 2, ROOM_TOP + sag + sway, x2, ROOM_TOP + 18);
-    ctx.stroke();
-  }
-  ctx.restore();
-
-  // Decorative Background Club / Street Props (Arcade cabinets & Vending machines)
+  // Decorative background club props along the bottom floor
   if (room.bgProps) {
     ctx.save();
-    ctx.globalAlpha = 0.72;
+    ctx.globalAlpha = 0.78;
     for (const prop of room.bgProps) {
       const sp = sprites[prop.kind];
-      if (sp) {
-        ctx.drawImage(sp, prop.x, prop.y);
-      }
+      if (sp) ctx.drawImage(sp, prop.x, prop.y);
     }
     ctx.restore();
   }
 
-  // Volumetric Spotlight Cones in Special Rooms
+  // Volumetric Spotlight Cone in Special Rooms
   if (
     room.type === ROOM_TYPES.TREASURE ||
     room.type === ROOM_TYPES.SHOP ||
@@ -228,24 +191,22 @@ function drawDungeonBackground(ctx, room, floor, sprites, time) {
         : 'rgba(255, 42, 133, 0.08)';
     ctx.fillStyle = coneColor;
     ctx.beginPath();
-    ctx.moveTo(CANVAS_W / 2 - 42, ROOM_TOP);
-    ctx.lineTo(CANVAS_W / 2 + 42, ROOM_TOP);
-    ctx.lineTo(CANVAS_W / 2 + 270, ROOM_BOTTOM);
-    ctx.lineTo(CANVAS_W / 2 - 270, ROOM_BOTTOM);
+    ctx.moveTo(W / 2 - 48, room.top);
+    ctx.lineTo(W / 2 + 48, room.top);
+    ctx.lineTo(W / 2 + 290, room.bottom);
+    ctx.lineTo(W / 2 - 290, room.bottom);
     ctx.closePath();
     ctx.fill();
     ctx.restore();
   }
 
-  // Ambient Drifting Neon Dust / Embers
+  // Ambient Drifting Neon Dust
   ctx.save();
   for (const sp of room.sparks) {
-    const sy =
-      ROOM_TOP +
-      ((((sp.y + sp.vy * time - ROOM_TOP) % (ROOM_BOTTOM - ROOM_TOP)) + (ROOM_BOTTOM - ROOM_TOP)) %
-        (ROOM_BOTTOM - ROOM_TOP));
+    const span = room.bottom - room.top;
+    const sy = room.top + ((((sp.y + sp.vy * time - room.top) % span) + span) % span);
     const sx = sp.x + Math.sin(time * 1.4 + sp.phase) * 16;
-    ctx.globalAlpha = 0.28 + 0.25 * Math.sin(time * 3 + sp.phase);
+    ctx.globalAlpha = 0.28 + 0.24 * Math.sin(time * 3 + sp.phase);
     ctx.fillStyle = sp.phase > 3.1 ? theme.accent : theme.secondary;
     ctx.fillRect(sx, sy, sp.size, sp.size);
   }
@@ -269,92 +230,93 @@ function drawDungeonBackground(ctx, room, floor, sprites, time) {
       : theme.accent;
 
   ctx.save();
-  ctx.globalAlpha = 0.34 * flicker;
+  ctx.globalAlpha = 0.4 * flicker;
+  ctx.fillStyle = 'rgba(8, 5, 20, 0.65)';
+  ctx.fillRect(W / 2 - 210, room.top + 56, 420, 62);
   ctx.strokeStyle = signColor;
   ctx.lineWidth = 3;
   ctx.shadowColor = signColor;
-  ctx.shadowBlur = 24;
-  ctx.strokeRect(CANVAS_W / 2 - 205, 110, 410, 62);
+  ctx.shadowBlur = 22;
+  ctx.strokeRect(W / 2 - 210, room.top + 56, 420, 62);
   ctx.font = '900 28px "Segoe UI", sans-serif';
   ctx.textAlign = 'center';
   ctx.fillStyle = signColor;
-  ctx.fillText(room.neonSign, CANVAS_W / 2, 152);
+  ctx.fillText(room.neonSign, W / 2, room.top + 98);
   ctx.restore();
 
   // Start room wall graffiti tutorial
   if (room.type === ROOM_TYPES.START) {
     ctx.save();
-    ctx.globalAlpha = 0.68;
+    ctx.fillStyle = 'rgba(8, 5, 20, 0.55)';
+    ctx.fillRect(W / 2 - 335, room.top + 132, 670, 50);
     ctx.textAlign = 'center';
     ctx.font = '700 13px "Segoe UI", sans-serif';
     ctx.fillStyle = '#9be8ff';
     ctx.fillText(
-      'A / D 移动 · W / 空格 跳跃 · S 下穿/进下门 · SHIFT/右键 冲刺 · 踩绿色跳板高跳',
-      CANVAS_W / 2,
-      198
+      'A / D 移动 · W / 空格 多段跳 · S 下穿/进下门 · SHIFT/右键/C 冲刺 · 绿色跳板高跳',
+      W / 2,
+      room.top + 153
     );
     ctx.fillStyle = '#ffb3d9';
     ctx.fillText(
-      '左键射击 · Q/1-5 切枪 · X 卸下武器 · E 交互终端/商店/事件 · TAB 构筑与分解',
-      CANVAS_W / 2,
-      219
+      '左键射击 · Q/1-5 切枪 · X 卸下武器 · E 交互终端/商店/事件/传送门 · TAB 构筑与羁绊',
+      W / 2,
+      room.top + 173
     );
     ctx.restore();
   }
 
-  // Outer Textured Cyber-Brick Walls
+  // Outer Textured Cyber-Brick Perimeter Walls
   ctx.fillStyle = COLORS.wall;
-  ctx.fillRect(0, 0, CANVAS_W, WALL);
-  ctx.fillRect(0, ROOM_BOTTOM, CANVAS_W, WALL);
-  ctx.fillRect(0, 0, WALL, CANVAS_H);
-  ctx.fillRect(ROOM_RIGHT, 0, WALL, CANVAS_H);
+  ctx.fillRect(0, 0, W, WALL);
+  ctx.fillRect(0, room.bottom, W, WALL);
+  ctx.fillRect(0, 0, WALL, H);
+  ctx.fillRect(room.right, 0, WALL, H);
 
-  ctx.fillStyle = 'rgba(46, 36, 92, 0.55)';
-  for (let x = 0; x < CANVAS_W; x += 40) {
+  ctx.fillStyle = 'rgba(54, 42, 108, 0.55)';
+  for (let x = 0; x < W; x += 40) {
     ctx.fillRect(x, 0, 2, WALL);
-    ctx.fillRect(x + 20, ROOM_BOTTOM, 2, WALL);
+    ctx.fillRect(x + 20, room.bottom, 2, WALL);
   }
-  for (let y = 0; y < CANVAS_H; y += 36) {
+  for (let y = 0; y < H; y += 36) {
     ctx.fillRect(0, y, WALL, 2);
-    ctx.fillRect(ROOM_RIGHT, y + 18, WALL, 2);
+    ctx.fillRect(room.right, y + 18, WALL, 2);
   }
 
-  // Neon Wall Inner Trim
+  // Inner Neon Border
   const trimCol = room.locked ? COLORS.pink : theme.accent;
   ctx.save();
   ctx.strokeStyle = trimCol;
   ctx.lineWidth = 3;
   ctx.shadowColor = trimCol;
   ctx.shadowBlur = 14;
-  ctx.strokeRect(ROOM_LEFT, ROOM_TOP, ROOM_RIGHT - ROOM_LEFT, ROOM_BOTTOM - ROOM_TOP);
+  ctx.strokeRect(room.left, room.top, room.right - room.left, room.bottom - room.top);
   ctx.restore();
 }
 
-function drawFloorReflection(ctx, player, theme, time) {
+function drawFloorReflection(ctx, room, player, theme, time) {
   const cx = player.x + player.w / 2;
   ctx.save();
-  // Wet neon floor sheen strip
-  const sheen = ctx.createLinearGradient(0, ROOM_BOTTOM - 22, 0, ROOM_BOTTOM);
+  const sheen = ctx.createLinearGradient(0, room.bottom - 20, 0, room.bottom);
   sheen.addColorStop(0, 'rgba(0, 245, 255, 0)');
-  sheen.addColorStop(1, 'rgba(0, 245, 255, 0.11)');
+  sheen.addColorStop(1, 'rgba(0, 245, 255, 0.13)');
   ctx.fillStyle = sheen;
-  ctx.fillRect(ROOM_LEFT, ROOM_BOTTOM - 22, ROOM_RIGHT - ROOM_LEFT, 22);
+  ctx.fillRect(room.left, room.bottom - 20, room.right - room.left, 20);
 
-  // Player glow puddle on floor beneath player
-  const distToFloor = Math.max(0, ROOM_BOTTOM - (player.y + player.h));
-  const strength = Math.max(0.08, 0.35 - distToFloor * 0.0008);
+  const distToFloor = Math.max(0, room.bottom - (player.y + player.h));
+  const strength = Math.max(0.08, 0.36 - distToFloor * 0.0007);
   ctx.globalAlpha = strength * (0.9 + Math.sin(time * 8) * 0.1);
   ctx.fillStyle = theme.accent;
   ctx.beginPath();
-  ctx.ellipse(cx, ROOM_BOTTOM - 2, 26, 4, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, room.bottom - 2, 26, 4, 0, 0, Math.PI * 2);
   ctx.fill();
   ctx.restore();
 }
 
-function drawShopkeeper(ctx, sprites, time) {
+function drawShopkeeper(ctx, room, sprites, time) {
   const bob = Math.sin(time * 3.5) * 3;
-  const cx = CANVAS_W / 2;
-  const cy = 365;
+  const cx = room.width / 2;
+  const cy = room.bottom - 315;
   ctx.save();
   ctx.fillStyle = '#1d143d';
   ctx.fillRect(cx - 88, cy - 26, 176, 26);
@@ -384,18 +346,9 @@ function getDoorColor(targetRoom) {
   return COLORS.cyan;
 }
 
-export function getDoorRect(dir) {
-  const midX = CANVAS_W / 2;
-  const midY = CANVAS_H / 2 + 40;
-  if (dir === 'left') return { x: 8, y: midY - DOOR_H / 2, w: WALL - 8, h: DOOR_H };
-  if (dir === 'right') return { x: ROOM_RIGHT, y: midY - DOOR_H / 2, w: WALL - 8, h: DOOR_H };
-  if (dir === 'up') return { x: midX - DOOR_W / 2, y: 8, w: DOOR_W, h: WALL - 8 };
-  return { x: midX - DOOR_W / 2, y: ROOM_BOTTOM, w: DOOR_W, h: WALL - 8 };
-}
-
 function drawDoors(ctx, room, allRooms, time) {
   for (const [dir, targetId] of Object.entries(room.doors)) {
-    const rect = getDoorRect(dir);
+    const rect = getDoorRect(dir, room);
     const targetRoom = allRooms.get(targetId);
     const baseColor = room.locked ? COLORS.pink : getDoorColor(targetRoom);
 
@@ -427,7 +380,7 @@ function drawDoors(ctx, room, allRooms, time) {
         ctx.stroke();
       }
     } else {
-      const pulse = 0.55 + Math.sin(time * 5) * 0.35;
+      const pulse = 0.6 + Math.sin(time * 5) * 0.35;
       ctx.globalAlpha = pulse;
       ctx.fillStyle = baseColor;
       ctx.font = '900 17px "Segoe UI", sans-serif';
@@ -455,8 +408,8 @@ function drawDoors(ctx, room, allRooms, time) {
           : '▼';
       ctx.fillText(label, rect.x + rect.w / 2, rect.y + rect.h / 2);
       if (dir === 'down') {
-        ctx.font = '700 10px "Segoe UI", sans-serif';
-        ctx.fillText('按 S 进入', rect.x + rect.w / 2, rect.y - 10);
+        ctx.font = '800 11px "Segoe UI", sans-serif';
+        ctx.fillText('按 S 进入下层', rect.x + rect.w / 2, rect.y - 12);
       }
     }
     ctx.restore();
@@ -469,25 +422,21 @@ function drawPlatforms(ctx, room, theme, time) {
     ctx.fillStyle = isMoving ? '#25174a' : '#181234';
     ctx.fillRect(p.x, p.y, p.w, p.h);
 
-    // Hazard end-caps
     ctx.fillStyle = isMoving ? COLORS.gold : '#312661';
     ctx.fillRect(p.x, p.y, 8, p.h);
     ctx.fillRect(p.x + p.w - 8, p.y, 8, p.h);
 
-    // Grating slots
     ctx.fillStyle = '#0f0a24';
     for (let rx = p.x + 14; rx < p.x + p.w - 14; rx += 16) {
       ctx.fillRect(rx, p.y + 6, 8, 4);
     }
 
-    // Top glowing neon tube
     const glowCol = isMoving ? COLORS.gold : theme.accent;
     ctx.fillStyle = glowCol;
     ctx.shadowColor = glowCol;
     ctx.shadowBlur = 12;
     ctx.fillRect(p.x, p.y, p.w, 3);
 
-    // Hover thruster glow on moving platforms
     if (isMoving) {
       const flicker = 6 + Math.sin(time * 28) * 3;
       ctx.fillStyle = COLORS.cyan;
@@ -506,7 +455,6 @@ function drawSolids(ctx, room, theme) {
     ctx.save();
     ctx.fillStyle = '#1b143b';
     ctx.fillRect(s.x, s.y, s.w, s.h);
-    // Diagonal hazard stripe accent
     ctx.fillStyle = 'rgba(255, 214, 10, 0.24)';
     for (let y = s.y + 8; y < s.y + s.h - 8; y += 18) {
       ctx.fillRect(s.x + 4, y, s.w - 8, 5);
@@ -531,7 +479,6 @@ function drawJumpPads(ctx, room, time) {
     ctx.shadowBlur = pad.flash > 0 ? 22 : 12;
     ctx.fillRect(pad.x + 3, pad.y - bounce, pad.w - 6, 4);
 
-    // Floating upward chevrons
     const rise = (time * 26) % 18;
     ctx.globalAlpha = 0.85 - rise / 22;
     ctx.font = '900 12px "Segoe UI", sans-serif';
@@ -541,18 +488,10 @@ function drawJumpPads(ctx, room, time) {
   }
 }
 
-export function getLaserState(laser, time) {
-  const t = ((time + laser.phase) % laser.period) / laser.period;
-  if (t < 0.48) return 'off';
-  if (t < 0.68) return 'warn';
-  return 'active';
-}
-
 function drawLasers(ctx, room, time) {
   for (const l of room.lasers || []) {
     const st = getLaserState(l, time);
     ctx.save();
-    // Emitter pods on left & right
     ctx.fillStyle = '#2d1b4e';
     ctx.fillRect(l.x - 8, l.y - 4, 10, l.h + 4);
     ctx.fillRect(l.x + l.w - 2, l.y - 4, 10, l.h + 4);
@@ -578,17 +517,20 @@ function drawLasers(ctx, room, time) {
   }
 }
 
-function drawPortal(ctx, portal, time) {
+function drawPortal(ctx, portal, player, time) {
+  const dist = Math.hypot(player.x + player.w / 2 - portal.x, player.y + player.h / 2 - portal.y);
+  const near = dist < 82;
+
   ctx.save();
   ctx.translate(portal.x, portal.y);
   for (let i = 0; i < 3; i++) {
     ctx.rotate(time * (1.2 + i * 0.5) * (i % 2 === 0 ? 1 : -1));
     ctx.strokeStyle = i === 0 ? COLORS.cyan : i === 1 ? COLORS.pink : COLORS.gold;
-    ctx.lineWidth = 3;
+    ctx.lineWidth = near ? 4 : 3;
     ctx.shadowColor = ctx.strokeStyle;
-    ctx.shadowBlur = 18;
+    ctx.shadowBlur = near ? 24 : 16;
     ctx.beginPath();
-    ctx.ellipse(0, 0, 34 - i * 8, 48 - i * 10, 0, 0, Math.PI * 1.6);
+    ctx.ellipse(0, 0, 36 - i * 8, 50 - i * 10, 0, 0, Math.PI * 1.6);
     ctx.stroke();
   }
   ctx.restore();
@@ -596,10 +538,10 @@ function drawPortal(ctx, portal, time) {
   ctx.save();
   ctx.font = '800 13px "Segoe UI", sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillStyle = COLORS.cyan;
-  ctx.shadowColor = COLORS.cyan;
-  ctx.shadowBlur = 10;
-  ctx.fillText('▼ 潜入下一层街区 ▼', portal.x, portal.y - 62);
+  ctx.fillStyle = near ? COLORS.lime : COLORS.cyan;
+  ctx.shadowColor = near ? COLORS.lime : COLORS.cyan;
+  ctx.shadowBlur = 12;
+  ctx.fillText(near ? '▶ 按 E 潜入下一层街区 ◀' : '深渊传送门（靠近按 E 进入）', portal.x, portal.y - 66);
   ctx.restore();
 }
 
@@ -626,7 +568,6 @@ function drawTerminalsAndSpecials(ctx, room, player, sprites, time) {
   const pcx = player.x + player.w / 2;
   const pcy = player.y + player.h / 2;
 
-  // 1. 3-Choice Pulse Terminals
   for (const term of room.terminals) {
     const dist = Math.hypot(pcx - term.x, pcy - term.y);
     ctx.save();
@@ -660,8 +601,8 @@ function drawTerminalsAndSpecials(ctx, room, player, sprites, time) {
       ctx.fillText(term.label, term.x, term.y - 44 + bob);
 
       ctx.font = '700 11px "Segoe UI", sans-serif';
-      ctx.fillStyle = dist < 76 ? COLORS.lime : '#e2e8f0';
-      ctx.fillText(dist < 76 ? '▶ 按 E 开启改造终端 ◀' : '靠近按 E 选择改造', term.x, term.y - 29 + bob);
+      ctx.fillStyle = dist < 82 ? COLORS.lime : '#e2e8f0';
+      ctx.fillText(dist < 82 ? '▶ 按 E 开启改造终端 ◀' : '靠近按 E 选择改造', term.x, term.y - 29 + bob);
     } else {
       ctx.shadowBlur = 0;
       ctx.textAlign = 'center';
@@ -672,7 +613,6 @@ function drawTerminalsAndSpecials(ctx, room, player, sprites, time) {
     ctx.restore();
   }
 
-  // 2. Event Room Interactive Node
   if (room.eventNode) {
     const ev = room.eventNode;
     const dist = Math.hypot(pcx - ev.x, pcy - ev.y);
@@ -688,7 +628,6 @@ function drawTerminalsAndSpecials(ctx, room, player, sprites, time) {
     ctx.shadowBlur = done ? 0 : 20;
     ctx.strokeRect(ev.x - 28, ev.y, 56, 48);
 
-    // Center emblem
     ctx.fillStyle = done ? '#475569' : col;
     ctx.font = '900 22px "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
@@ -702,7 +641,7 @@ function drawTerminalsAndSpecials(ctx, room, player, sprites, time) {
     ctx.fillText(ev.title, ev.x, ev.y - 28 + bob * 0.5);
 
     ctx.font = '700 12px "Segoe UI", sans-serif';
-    ctx.fillStyle = done ? '#64748b' : dist < 82 ? COLORS.lime : '#e2e8f0';
+    ctx.fillStyle = done ? '#64748b' : dist < 84 ? COLORS.lime : '#e2e8f0';
     ctx.fillText(
       done ? '事件已结束' : `${ev.subtitle}${ev.usesLeft > 1 ? ` (剩${ev.usesLeft}次)` : ''}`,
       ev.x,
@@ -711,7 +650,6 @@ function drawTerminalsAndSpecials(ctx, room, player, sprites, time) {
     ctx.restore();
   }
 
-  // 3. Challenge Arena Trial Pillar
   if (room.trialPillar) {
     const tp = room.trialPillar;
     const dist = Math.hypot(pcx - tp.x, pcy - tp.y);
@@ -734,7 +672,7 @@ function drawTerminalsAndSpecials(ctx, room, player, sprites, time) {
 
     ctx.font = '800 13px "Segoe UI", sans-serif';
     if (tp.state === 'idle') {
-      ctx.fillStyle = dist < 80 ? COLORS.lime : COLORS.gold;
+      ctx.fillStyle = dist < 84 ? COLORS.lime : COLORS.gold;
       ctx.fillText('超频试炼柱 · 按 E 开启双波次挑战（双倍大奖）', tp.x, tp.y - 14 + bob * 0.6);
     } else if (active) {
       ctx.fillStyle = COLORS.pink;
@@ -746,16 +684,13 @@ function drawTerminalsAndSpecials(ctx, room, player, sprites, time) {
     ctx.restore();
   }
 
-  // 4. Dropped Weapons on Floor (Unequipped by Player!)
   for (const dw of room.droppedWeapons || []) {
     const dist = Math.hypot(pcx - dw.x, pcy - dw.y);
     const sp = sprites.weapons[dw.weapon.id];
     ctx.save();
     ctx.shadowColor = dw.weapon.color;
     ctx.shadowBlur = 16;
-    if (sp) {
-      ctx.drawImage(sp, dw.x - sp.width / 2, dw.y - sp.height / 2 + bob * 0.8);
-    }
+    if (sp) ctx.drawImage(sp, dw.x - sp.width / 2, dw.y - sp.height / 2 + bob * 0.8);
     ctx.font = '800 12px "Segoe UI", sans-serif';
     ctx.textAlign = 'center';
     ctx.fillStyle = dw.weapon.color;
@@ -768,7 +703,6 @@ function drawTerminalsAndSpecials(ctx, room, player, sprites, time) {
     ctx.restore();
   }
 
-  // 5. Shop items
   for (const s of room.shopItems) {
     if (s.bought) continue;
     const dist = Math.hypot(pcx - s.x, pcy - s.y);
@@ -960,57 +894,46 @@ function drawPlayer(ctx, player, mouse, sprites, time) {
 
   const cx = player.x + player.w / 2;
   const cy = player.y + player.h / 2;
-  const aimAngle = Math.atan2(mouse.y - cy, mouse.x - cx);
+  const aimAngle = Math.atan2(mouse.worldY - cy, mouse.worldX - cx);
   const facing = Math.cos(aimAngle) >= 0 ? 1 : -1;
 
+  const heroImg = getAsset('hero');
+
   ctx.save();
-  // Multi-segment flowing neon scarf
-  ctx.strokeStyle = COLORS.pink;
-  ctx.lineWidth = 4.5;
-  ctx.lineCap = 'round';
-  ctx.shadowColor = COLORS.pink;
-  ctx.shadowBlur = 12;
-  ctx.beginPath();
-  ctx.moveTo(cx - facing * 4, player.y + 15);
-  for (let i = 1; i <= 5; i++) {
-    const wave = Math.sin(time * 16 - i * 0.85) * (2 + i);
-    ctx.lineTo(
-      cx - facing * (5 + i * 5.5) - player.vx * 0.015 * i,
-      player.y + 15 + i * 1.8 + wave
-    );
-  }
-  ctx.stroke();
+  if (heroImg) {
+    // Dynamic procedural run bob / squash-stretch on high-detail 32-bit pixel sprite!
+    const running = player.grounded && Math.abs(player.vx) > 25;
+    const bob = running ? Math.abs(Math.sin(time * 16)) * -4 : Math.sin(time * 4.5) * 1.2;
+    const tilt = running ? Math.sin(time * 16) * 0.06 : !player.grounded ? (player.vy < 0 ? -0.08 : 0.08) : 0;
+    const drawH = 54;
+    const drawW = Math.round((heroImg.width / heroImg.height) * drawH);
 
-  // High-Detail Pixel Hero Sprite
-  const dirSet = facing >= 0 ? sprites.player.right : sprites.player.left;
-  let sp = dirSet.idle;
-  if (!player.grounded) {
-    sp = dirSet.jump;
-  } else if (Math.abs(player.vx) > 25) {
-    sp = dirSet.run[Math.floor(time * 12) % dirSet.run.length];
+    ctx.save();
+    ctx.translate(Math.round(cx), Math.round(player.y + player.h + bob));
+    ctx.rotate(tilt);
+    if (facing < 0) ctx.scale(-1, 1);
+    ctx.shadowColor = player.dashTimer > 0 ? COLORS.pink : COLORS.cyan;
+    ctx.shadowBlur = player.dashTimer > 0 ? 22 : 10;
+    ctx.drawImage(heroImg, -drawW / 2, -drawH, drawW, drawH);
+    ctx.restore();
+  } else {
+    const dirSet = facing >= 0 ? sprites.player.right : sprites.player.left;
+    let sp = dirSet.idle;
+    if (!player.grounded) sp = dirSet.jump;
+    else if (Math.abs(player.vx) > 25) sp = dirSet.run[Math.floor(time * 12) % dirSet.run.length];
+    ctx.drawImage(sp, Math.round(cx - sp.width / 2), Math.round(player.y + player.h - sp.height));
   }
-
-  const breath = player.grounded && Math.abs(player.vx) <= 25 ? Math.sin(time * 4.5) * 1.2 : 0;
-  ctx.shadowColor = player.dashTimer > 0 ? COLORS.pink : COLORS.cyan;
-  ctx.shadowBlur = player.dashTimer > 0 ? 22 : 9;
-  ctx.drawImage(
-    sp,
-    Math.round(cx - sp.width / 2),
-    Math.round(player.y + player.h - sp.height + breath)
-  );
 
   // Unique Pixel-Art Weapon rotating smoothly toward cursor
   const wSprite = sprites.weapons[player.weapon.id];
-  ctx.translate(cx, cy + 3);
+  ctx.translate(cx, cy + 4);
   ctx.rotate(aimAngle);
-  if (facing < 0) {
-    ctx.scale(1, -1);
-  }
+  if (facing < 0) ctx.scale(1, -1);
   const kick = player.muzzleFlash > 0 ? -5 : 0;
   ctx.shadowColor = player.weapon.color;
   ctx.shadowBlur = 12;
   if (wSprite) {
-    ctx.drawImage(wSprite, 2 + kick, -wSprite.height / 2);
+    ctx.drawImage(wSprite, 4 + kick, -wSprite.height / 2);
   }
 
   if (player.muzzleFlash > 0) {
@@ -1018,7 +941,7 @@ function drawPlayer(ctx, player, mouse, sprites, time) {
     ctx.shadowColor = player.weapon.color;
     ctx.shadowBlur = 22;
     ctx.beginPath();
-    ctx.arc(34 + kick, -1, 8, 0, Math.PI * 2);
+    ctx.arc(36 + kick, -1, 8, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
@@ -1027,16 +950,53 @@ function drawPlayer(ctx, player, mouse, sprites, time) {
 function drawEnemy(ctx, e, sprites, time) {
   const cx = e.x + e.w / 2;
   const cy = e.y + e.h / 2;
+
+  // Fair Warp-In Teleport Column Telegraph!
+  if (e.spawnDelay > 0) {
+    const progress = 1 - e.spawnDelay / 0.78;
+    ctx.save();
+    ctx.globalAlpha = 0.25 + progress * 0.6;
+    ctx.fillStyle = e.color;
+    ctx.shadowColor = e.color;
+    ctx.shadowBlur = 18;
+    const beamW = Math.max(4, e.w * (1 - progress * 0.55));
+    ctx.fillRect(cx - beamW / 2, e.y - 120, beamW, e.h + 120);
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, Math.max(8, (1 - progress) * 44), 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.restore();
+    return;
+  }
+
   const hit = e.flash > 0;
 
   ctx.save();
+  // Turret laser sight
   if (e.type === 'turret' && e.telegraph > 0) {
     ctx.strokeStyle = `rgba(255, 42, 133, ${0.25 + e.telegraph * 0.7})`;
     ctx.lineWidth = 1.6;
     ctx.setLineDash([6, 6]);
     ctx.beginPath();
     ctx.moveTo(cx, cy);
-    ctx.lineTo(cx + Math.cos(e.aimAngle) * 340, cy + Math.sin(e.aimAngle) * 340);
+    ctx.lineTo(cx + Math.cos(e.aimAngle) * 380, cy + Math.sin(e.aimAngle) * 380);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Sniper long-range laser sight!
+  if (e.type === 'sniper' && (e.sniperState === 'track' || e.sniperState === 'lock')) {
+    const ang = e.sniperState === 'lock' ? e.lockedAngle : e.aimAngle;
+    const locked = e.sniperState === 'lock';
+    ctx.strokeStyle = locked ? '#ffffff' : COLORS.red;
+    ctx.shadowColor = COLORS.red;
+    ctx.shadowBlur = locked ? 18 : 8;
+    ctx.lineWidth = locked ? 3 : 1.5;
+    if (!locked) ctx.setLineDash([10, 6]);
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + Math.cos(ang) * 950, cy + Math.sin(ang) * 950);
     ctx.stroke();
     ctx.setLineDash([]);
   }
@@ -1049,19 +1009,89 @@ function drawEnemy(ctx, e, sprites, time) {
     ctx.shadowColor = COLORS.gold;
     ctx.shadowBlur = 14;
     ctx.beginPath();
-    ctx.arc(cx, cy, Math.max(e.w, e.h) * 0.7, 0, Math.PI * 2);
+    ctx.arc(cx, cy, Math.max(e.w, e.h) * 0.72, 0, Math.PI * 2);
     ctx.stroke();
     ctx.restore();
   }
 
   if (e.isBoss) {
-    drawMechaBoss(ctx, e, hit, time);
+    const bossImg = getAsset('boss');
+    const accent = e.phase === 2 ? COLORS.gold : COLORS.pink;
+    const hover = Math.sin(time * 4) * 5;
+    if (bossImg && !hit) {
+      const drawW = 176;
+      const drawH = Math.round((bossImg.height / bossImg.width) * drawW);
+      ctx.shadowColor = accent;
+      ctx.shadowBlur = e.phase === 2 ? 32 : 20;
+      ctx.drawImage(bossImg, Math.round(cx - drawW / 2), Math.round(cy - drawH / 2 + hover), drawW, drawH);
+    } else {
+      ctx.fillStyle = '#ffffff';
+      ctx.shadowColor = '#ffffff';
+      ctx.shadowBlur = 24;
+      ctx.fillRect(e.x, e.y + hover, e.w, e.h);
+    }
+  } else if (e.type === 'shield_knight') {
+    const skImg = getAsset('shieldKnight');
+    ctx.shadowColor = e.chillTimer > 0 ? COLORS.ice : '#38bdf8';
+    ctx.shadowBlur = hit ? 20 : 12;
+    if (hit) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(e.x, e.y, e.w, e.h);
+    } else if (skImg) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      if (e.facing < 0) ctx.scale(-1, 1);
+      ctx.drawImage(skImg, -e.w * 0.65, -e.h * 0.58, e.w * 1.3, e.h * 1.15);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = '#251a48';
+      ctx.strokeStyle = '#38bdf8';
+      ctx.lineWidth = 2.5;
+      ctx.fillRect(e.x, e.y, e.w, e.h);
+      ctx.strokeRect(e.x, e.y, e.w, e.h);
+    }
+    // Glowing Directional Front Energy Shield Arc!
+    ctx.save();
+    ctx.strokeStyle = '#00f5ff';
+    ctx.shadowColor = '#00f5ff';
+    ctx.shadowBlur = 16;
+    ctx.lineWidth = 5;
+    ctx.beginPath();
+    const sx = cx + e.facing * (e.w * 0.56);
+    ctx.moveTo(sx, e.y + 2);
+    ctx.lineTo(sx, e.y + e.h - 2);
+    ctx.stroke();
+    ctx.restore();
+  } else if (e.type === 'sniper') {
+    const snImg = getAsset('sniper');
+    ctx.shadowColor = e.chillTimer > 0 ? COLORS.ice : COLORS.red;
+    ctx.shadowBlur = hit ? 20 : 12;
+    if (hit) {
+      ctx.fillStyle = '#ffffff';
+      ctx.fillRect(e.x, e.y, e.w, e.h);
+    } else if (snImg) {
+      ctx.save();
+      ctx.translate(cx, cy);
+      if (Math.cos(e.aimAngle) < 0) ctx.scale(-1, 1);
+      ctx.drawImage(snImg, -e.w * 0.72, -e.h * 0.6, e.w * 1.44, e.h * 1.2);
+      ctx.restore();
+    } else {
+      ctx.fillStyle = '#26102b';
+      ctx.strokeStyle = COLORS.red;
+      ctx.lineWidth = 2.5;
+      ctx.beginPath();
+      ctx.moveTo(cx, e.y);
+      ctx.lineTo(e.x + e.w, cy);
+      ctx.lineTo(cx, e.y + e.h);
+      ctx.lineTo(e.x, cy);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
   } else {
     const key = e.elite ? `${e.type}Elite` : e.type;
     let sp = sprites[key] || sprites.hopper[0];
-    if (Array.isArray(sp)) {
-      sp = sp[Math.floor(time * 6) % sp.length];
-    }
+    if (Array.isArray(sp)) sp = sp[Math.floor(time * 6) % sp.length];
     ctx.shadowColor = e.chillTimer > 0 ? COLORS.ice : e.color;
     ctx.shadowBlur = hit ? 18 : 10;
     if (hit) {
@@ -1093,86 +1123,6 @@ function drawEnemy(ctx, e, sprites, time) {
     ctx.fillRect(bx, by, bw, 4);
     ctx.fillStyle = e.elite ? COLORS.gold : e.color;
     ctx.fillRect(bx, by, bw * Math.max(0, e.hp / e.maxHp), 4);
-  }
-  ctx.restore();
-}
-
-function drawMechaBoss(ctx, e, hit, time) {
-  const cx = e.x + e.w / 2;
-  const cy = e.y + e.h / 2;
-  const accent = e.phase === 2 ? COLORS.gold : COLORS.pink;
-  const wingFlap = Math.sin(time * (e.phase === 2 ? 12 : 6)) * 8;
-
-  ctx.save();
-  ctx.shadowColor = hit ? '#ffffff' : accent;
-  ctx.shadowBlur = 26;
-
-  // Holographic Energy Wings
-  ctx.fillStyle = e.phase === 2 ? 'rgba(255, 214, 10, 0.28)' : 'rgba(255, 42, 133, 0.26)';
-  ctx.strokeStyle = accent;
-  ctx.lineWidth = 2;
-  for (const side of [-1, 1]) {
-    ctx.beginPath();
-    ctx.moveTo(cx + side * 46, cy - 10);
-    ctx.lineTo(cx + side * 98, cy - 38 + wingFlap);
-    ctx.lineTo(cx + side * 86, cy + 20 + wingFlap * 0.5);
-    ctx.lineTo(cx + side * 46, cy + 16);
-    ctx.closePath();
-    ctx.fill();
-    ctx.stroke();
-  }
-
-  // Rotating reactor ring behind torso
-  ctx.save();
-  ctx.translate(cx, cy);
-  ctx.rotate(time * (e.phase === 2 ? 3 : 1.4));
-  ctx.strokeStyle = COLORS.cyan;
-  ctx.lineWidth = 2.5;
-  ctx.strokeRect(-e.w / 2 - 6, -e.h / 2 - 6, e.w + 12, e.h + 12);
-  ctx.restore();
-
-  // Floating Shoulder Pauldrons
-  const pBob = Math.sin(time * 5) * 4;
-  ctx.fillStyle = hit ? '#ffffff' : '#26174a';
-  ctx.strokeStyle = hit ? '#ffffff' : COLORS.cyan;
-  ctx.lineWidth = 2.5;
-  ctx.fillRect(e.x - 18, e.y + 10 + pBob, 20, 34);
-  ctx.strokeRect(e.x - 18, e.y + 10 + pBob, 20, 34);
-  ctx.fillRect(e.x + e.w - 2, e.y + 10 - pBob, 20, 34);
-  ctx.strokeRect(e.x + e.w - 2, e.y + 10 - pBob, 20, 34);
-
-  // Main Sculpted Armored Chassis
-  ctx.fillStyle = hit ? '#ffffff' : '#181030';
-  ctx.strokeStyle = hit ? '#ffffff' : accent;
-  ctx.lineWidth = 3.5;
-  ctx.fillRect(e.x + 6, e.y + 8, e.w - 12, e.h - 14);
-  ctx.strokeRect(e.x + 6, e.y + 8, e.w - 12, e.h - 14);
-
-  if (!hit) {
-    // Crown horns
-    ctx.fillStyle = accent;
-    ctx.fillRect(e.x + 14, e.y - 10, 10, 18);
-    ctx.fillRect(e.x + e.w - 24, e.y - 10, 10, 18);
-    // Armor brow plate
-    ctx.fillStyle = '#31205e';
-    ctx.fillRect(e.x + 14, e.y + 14, e.w - 28, 14);
-    // Glowing angry eyes
-    ctx.fillStyle = accent;
-    ctx.fillRect(e.x + 20, e.y + 34, 22, 11);
-    ctx.fillRect(e.x + e.w - 42, e.y + 34, 22, 11);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(e.x + 28, e.y + 37, 8, 5);
-    ctx.fillRect(e.x + e.w - 36, e.y + 37, 8, 5);
-    // Pulsing Chest Core Reactor
-    const pulse = 9 + Math.sin(time * 10) * 3;
-    ctx.fillStyle = COLORS.cyan;
-    ctx.beginPath();
-    ctx.arc(cx, e.y + 70, pulse, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(cx, e.y + 70, pulse * 0.45, 0, Math.PI * 2);
-    ctx.fill();
   }
   ctx.restore();
 }
@@ -1219,14 +1169,12 @@ function drawBullets(ctx, list, isEnemy) {
   }
 }
 
-function drawCrosshair(ctx, mouse, color) {
+function drawCrosshair(ctx, x, y, color) {
   ctx.save();
   ctx.strokeStyle = color;
   ctx.lineWidth = 2;
   ctx.shadowColor = color;
   ctx.shadowBlur = 10;
-  const x = mouse.x;
-  const y = mouse.y;
   ctx.beginPath();
   ctx.arc(x, y, 10, 0, Math.PI * 2);
   ctx.stroke();
@@ -1248,13 +1196,13 @@ function drawVignette(ctx) {
   const g = ctx.createRadialGradient(
     CANVAS_W / 2,
     CANVAS_H / 2,
-    CANVAS_H * 0.44,
+    CANVAS_H * 0.46,
     CANVAS_W / 2,
     CANVAS_H / 2,
-    CANVAS_W * 0.66
+    CANVAS_W * 0.68
   );
   g.addColorStop(0, 'rgba(0,0,0,0)');
-  g.addColorStop(1, 'rgba(4,2,12,0.44)');
+  g.addColorStop(1, 'rgba(4,2,12,0.42)');
   ctx.fillStyle = g;
   ctx.fillRect(0, 0, CANVAS_W, CANVAS_H);
 }
