@@ -1,9 +1,13 @@
+import { ROOM_BOTTOM } from './constants.js';
+
 export class ParticleSystem {
   constructor() {
     this.particles = [];
     this.rings = [];
     this.texts = [];
     this.ghosts = [];
+    this.bolts = [];
+    this.casings = [];
   }
 
   clear() {
@@ -11,6 +15,8 @@ export class ParticleSystem {
     this.rings = [];
     this.texts = [];
     this.ghosts = [];
+    this.bolts = [];
+    this.casings = [];
   }
 
   burst(x, y, color, count = 14, speed = 260, size = 4, life = 0.45, gravity = 320) {
@@ -49,6 +55,40 @@ export class ParticleSystem {
     }
   }
 
+  casing(x, y, facing, color = '#ffd60a') {
+    this.casings.push({
+      x,
+      y,
+      vx: -facing * (60 + Math.random() * 90),
+      vy: -(120 + Math.random() * 110),
+      rot: Math.random() * Math.PI,
+      vrot: (Math.random() - 0.5) * 18,
+      color,
+      life: 1.1,
+      maxLife: 1.1,
+    });
+  }
+
+  lightning(x1, y1, x2, y2, color = '#00f5ff', duration = 0.16, width = 2.5) {
+    const segs = 6;
+    const pts = [{ x: x1, y: y1 }];
+    for (let i = 1; i < segs; i++) {
+      const t = i / segs;
+      pts.push({
+        x: x1 + (x2 - x1) * t + (Math.random() - 0.5) * 24,
+        y: y1 + (y2 - y1) * t + (Math.random() - 0.5) * 24,
+      });
+    }
+    pts.push({ x: x2, y: y2 });
+    this.bolts.push({
+      pts,
+      color,
+      width,
+      life: duration,
+      maxLife: duration,
+    });
+  }
+
   ring(x, y, maxRadius, color, duration = 0.35, lineWidth = 4) {
     this.rings.push({
       x,
@@ -66,12 +106,12 @@ export class ParticleSystem {
     this.texts.push({
       x: x + (Math.random() - 0.5) * 18,
       y,
-      vy: -55,
+      vy: -62,
       text,
       color,
       size,
-      life: 0.75,
-      maxLife: 0.75,
+      life: 0.8,
+      maxLife: 0.8,
     });
   }
 
@@ -101,6 +141,30 @@ export class ParticleSystem {
       p.vx *= 0.985;
     }
 
+    for (let i = this.casings.length - 1; i >= 0; i--) {
+      const c = this.casings[i];
+      c.life -= dt;
+      if (c.life <= 0) {
+        this.casings.splice(i, 1);
+        continue;
+      }
+      c.vy += 900 * dt;
+      c.x += c.vx * dt;
+      c.y += c.vy * dt;
+      c.rot += c.vrot * dt;
+      if (c.y > ROOM_BOTTOM - 3) {
+        c.y = ROOM_BOTTOM - 3;
+        c.vy = -c.vy * 0.42;
+        c.vx *= 0.7;
+        c.vrot *= 0.6;
+      }
+    }
+
+    for (let i = this.bolts.length - 1; i >= 0; i--) {
+      this.bolts[i].life -= dt;
+      if (this.bolts[i].life <= 0) this.bolts.splice(i, 1);
+    }
+
     for (let i = this.rings.length - 1; i >= 0; i--) {
       const r = this.rings[i];
       r.life -= dt;
@@ -124,11 +188,8 @@ export class ParticleSystem {
     }
 
     for (let i = this.ghosts.length - 1; i >= 0; i--) {
-      const g = this.ghosts[i];
-      g.life -= dt;
-      if (g.life <= 0) {
-        this.ghosts.splice(i, 1);
-      }
+      this.ghosts[i].life -= dt;
+      if (this.ghosts[i].life <= 0) this.ghosts.splice(i, 1);
     }
   }
 
@@ -145,6 +206,17 @@ export class ParticleSystem {
       ctx.restore();
     }
 
+    // Shell casings
+    for (const c of this.casings) {
+      ctx.save();
+      ctx.globalAlpha = Math.min(1, (c.life / c.maxLife) * 2);
+      ctx.translate(c.x, c.y);
+      ctx.rotate(c.rot);
+      ctx.fillStyle = c.color;
+      ctx.fillRect(-3, -1.5, 6, 3);
+      ctx.restore();
+    }
+
     // Rings
     for (const r of this.rings) {
       const alpha = r.life / r.maxLife;
@@ -153,9 +225,30 @@ export class ParticleSystem {
       ctx.strokeStyle = r.color;
       ctx.lineWidth = r.lineWidth * alpha;
       ctx.shadowColor = r.color;
-      ctx.shadowBlur = 14;
+      ctx.shadowBlur = 16;
       ctx.beginPath();
       ctx.arc(r.x, r.y, r.r, 0, Math.PI * 2);
+      ctx.stroke();
+      ctx.restore();
+    }
+
+    // Lightning bolts
+    for (const b of this.bolts) {
+      const alpha = b.life / b.maxLife;
+      ctx.save();
+      ctx.globalAlpha = alpha;
+      ctx.strokeStyle = b.color;
+      ctx.lineWidth = b.width;
+      ctx.shadowColor = b.color;
+      ctx.shadowBlur = 16;
+      ctx.beginPath();
+      b.pts.forEach((pt, idx) => {
+        if (idx === 0) ctx.moveTo(pt.x, pt.y);
+        else ctx.lineTo(pt.x, pt.y);
+      });
+      ctx.stroke();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = Math.max(1, b.width * 0.45);
       ctx.stroke();
       ctx.restore();
     }

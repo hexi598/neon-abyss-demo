@@ -44,5 +44,5 @@ const server = http.createServer((req, res) => {
 });
 
 server.listen(PORT, '127.0.0.1', () => {
-  console.log(`NEON ABYSS DEMO running at http://127.0.0.1:${PORT}`);
+  console.log(`PULSE UNDERCITY (脉冲夜城) running at http://127.0.0.1:${PORT}`);
 });

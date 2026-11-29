@@ -1,18 +1,18 @@
 {
-  "name": "neon-abyss-demo",
-  "version": "1.0.0",
-  "description": "A Neon Abyss-inspired 2D cyberpunk roguelike action-platformer bullet-hell game demo.",
+  "name": "pulse-undercity",
+  "version": "0.2.0",
+  "description": "PULSE UNDERCITY (脉冲夜城) - A cyberpunk pixel-neon roguelike action-platformer with deep synergies and upcoming hub management.",
   "type": "module",
   "scripts": {
     "dev": "node server.mjs",
     "start": "node server.mjs"
   },
   "keywords": [
-    "neon-abyss",
+    "pulse-undercity",
     "roguelike",
+    "cyberpunk",
     "platformer",
-    "html5-canvas",
-    "game-demo"
+    "html5-canvas"
   ],
   "license": "MIT"
 }

@@ -82,11 +82,22 @@ class SynthAudio {
     } else if (weaponId === 'rail') {
       this.tone({ type: 'sawtooth', freq: 920, endFreq: 260, duration: 0.16, gain: 0.24 });
       this.tone({ type: 'triangle', freq: 1400, endFreq: 420, duration: 0.12, gain: 0.16 });
+    } else if (weaponId === 'tesla') {
+      this.tone({ type: 'sawtooth', freq: 1180, endFreq: 420, duration: 0.09, gain: 0.2 });
+      this.noise({ duration: 0.06, gain: 0.18, filterFreq: 3200 });
     } else if (weaponId === 'seeker') {
       this.tone({ type: 'sine', freq: 520, endFreq: 860, duration: 0.09, gain: 0.2 });
     } else {
       this.tone({ type: 'square', freq: 620, endFreq: 190, duration: 0.07, gain: 0.16 });
     }
+  }
+
+  playZap() {
+    this.tone({ type: 'sawtooth', freq: 1320, endFreq: 340, duration: 0.08, gain: 0.15 });
+  }
+
+  playCrit() {
+    this.tone({ type: 'triangle', freq: 1080, endFreq: 1560, duration: 0.08, gain: 0.18 });
   }
 
   playJump(doubleJump = false) {
@@ -109,7 +120,7 @@ class SynthAudio {
   }
 
   playExplosion() {
-    this.noise({ duration: 0.32, gain: 0.45, filterFreq: 700 });
+    this.noise({ duration: 0.34, gain: 0.45, filterFreq: 700 });
     this.tone({ type: 'sawtooth', freq: 130, endFreq: 32, duration: 0.34, gain: 0.35 });
   }
 
@@ -119,7 +130,7 @@ class SynthAudio {
   }
 
   playPickup(type = 'coin') {
-    if (type === 'relic') {
+    if (type === 'relic' || type === 'core') {
       [523, 659, 784, 1046].forEach((f, i) => {
         this.tone({ type: 'triangle', freq: f, duration: 0.16, gain: 0.24, delay: i * 0.065 });
       });
@@ -131,6 +142,17 @@ class SynthAudio {
     } else {
       this.tone({ type: 'sine', freq: 920, endFreq: 1380, duration: 0.08, gain: 0.18 });
     }
+  }
+
+  playSynergy() {
+    [440, 554, 659, 880, 1108, 1318].forEach((f, i) => {
+      this.tone({ type: 'triangle', freq: f, duration: 0.22, gain: 0.24, delay: i * 0.055 });
+    });
+  }
+
+  playTerminal() {
+    this.tone({ type: 'sine', freq: 380, endFreq: 760, duration: 0.14, gain: 0.2 });
+    this.tone({ type: 'triangle', freq: 640, endFreq: 980, duration: 0.16, gain: 0.18, delay: 0.08 });
   }
 
   playEggHatch() {

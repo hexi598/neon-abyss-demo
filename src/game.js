@@ -11,13 +11,20 @@ import {
   DIRS,
 } from './constants.js';
 import { audio } from './audio.js';
-import { WEAPONS, pickRandomPetType, pickRandomRelic } from './items.js';
+import {
+  WEAPONS,
+  cloneWeapon,
+  evaluateSynergies,
+  generateDraftChoices,
+  pickRandomPetType,
+} from './items.js';
 import { ParticleSystem } from './particles.js';
 import { generateFloor } from './dungeon.js';
 import { createEnemy, createBoss, updateEnemy } from './enemies.js';
 import { getDoorRect } from './renderer.js';
+import { loadMeta, saveMeta } from './storage.js';
 
-export class NeonAbyssGame {
+export class PulseUndercityGame {
   constructor(callbacks) {
     this.callbacks = callbacks;
     this.particles = new ParticleSystem();
@@ -27,7 +34,9 @@ export class NeonAbyssGame {
     this.hitstop = 0;
     this.shake = { mag: 0 };
     this.transitionAlpha = 0;
-    this.state = 'title'; // title | playing | paused | gameover
+    this.state = 'title'; // title | playing | draft | paused | build | gameover
+    this.activeDraft = null;
+    this.meta = loadMeta();
 
     this.resetRun();
   }
@@ -37,6 +46,7 @@ export class NeonAbyssGame {
     this.hitstop = 0;
     this.shake = { mag: 0 };
     this.transitionAlpha = 0.6;
+    this.activeDraft = null;
     this.particles.clear();
 
     this.stats = {
@@ -44,11 +54,14 @@ export class NeonAbyssGame {
       roomsCleared: 0,
       floorsCleared: 0,
       eggsHatched: 0,
+      coresEarned: 0,
     };
+
+    this.combo = { count: 0, timer: 0 };
 
     this.player = {
       x: CANVAS_W / 2 - 15,
-      y: ROOM_BOTTOM - 46,
+      y: 410 - 46,
       w: 30,
       h: 44,
       vx: 0,
@@ -70,12 +83,16 @@ export class NeonAbyssGame {
       invuln: 0,
       fireCooldown: 0,
       muzzleFlash: 0,
-      weapons: [WEAPONS[0], WEAPONS[1]],
+      shotCounter: 0,
+      pendingDoubleTap: 0,
+      weapons: [cloneWeapon(WEAPONS[0]), cloneWeapon(WEAPONS[1])],
       weaponIndex: 0,
       get weapon() {
         return this.weapons[this.weaponIndex];
       },
       relics: [],
+      activeSynergies: [],
+      activeSynergyIds: new Set(),
       eggs: [],
       pets: [],
       trailHistory: [],
@@ -83,21 +100,32 @@ export class NeonAbyssGame {
         bonusPellets: 0,
         maxJumps: 2,
         speedMult: 1,
+        dashCdMult: 1,
         bonusBounces: 0,
+        bounceSplit: 0,
         bonusHoming: 0,
         damageMult: 1,
         bulletSizeMult: 1,
         fireRateMult: 1,
         explosive: 0,
+        chainLightning: 0,
+        frost: 0,
+        critChance: 0.08,
+        doubleTapChance: 0,
+        orbitalBlades: 0,
+        vampiric: 0,
+        greedMult: 1,
       },
     };
 
     this.bullets = [];
     this.enemyBullets = [];
     this.bombs = [];
-    this.doorCooldown = 0;
+    this.doorCooldown = 0.45;
+    this.bladeHitCooldowns = new WeakMap();
 
     this.loadFloor(1);
+    this.refreshSynergies(true);
     this.callbacks.onHudDirty();
   }
 
@@ -116,12 +144,23 @@ export class NeonAbyssGame {
     this.bombs = [];
     this.particles.clear();
     this.transitionAlpha = 0.85;
-    this.callbacks.onToast(`深渊第 ${floorNum} 层`, '探索房间、收集道具并击败深渊首领！');
+
+    if (floorNum > this.meta.bestFloor) {
+      this.meta.bestFloor = floorNum;
+      saveMeta(this.meta);
+    }
+
+    this.callbacks.onToast(
+      `第 ${floorNum} 层 · ${this.floor.theme.name}`,
+      floorNum === 1 ? '靠近左侧脉冲终端按 E 开启你的首轮 3 选 1 改造！' : '敌人强度提升，寻找改造终端与首领房！'
+    );
     this.callbacks.onHudDirty();
   }
 
   startGame() {
     audio.unlock();
+    this.meta.totalRuns += 1;
+    saveMeta(this.meta);
     this.resetRun();
     this.state = 'playing';
     this.callbacks.onStateChange(this.state);
@@ -131,15 +170,85 @@ export class NeonAbyssGame {
     if (this.state === 'playing') {
       this.state = 'paused';
       this.callbacks.onStateChange(this.state);
-    } else if (this.state === 'paused') {
+    } else if (this.state === 'paused' || this.state === 'build') {
       this.state = 'playing';
       this.callbacks.onStateChange(this.state);
     }
   }
 
+  toggleBuildInspector() {
+    if (this.state === 'playing') {
+      this.state = 'build';
+      this.callbacks.onStateChange(this.state);
+    } else if (this.state === 'build') {
+      this.state = 'playing';
+      this.callbacks.onStateChange(this.state);
+    }
+  }
+
+  openDraft(terminal) {
+    if (terminal.used) return;
+    audio.playTerminal();
+    this.mouse.down = false;
+    this.keys.clear();
+    this.activeDraft = {
+      terminal,
+      choices: generateDraftChoices(this.player),
+      rerollCost: 8,
+    };
+    this.state = 'draft';
+    this.callbacks.onDraftOpen(this.activeDraft);
+    this.callbacks.onStateChange(this.state);
+  }
+
+  pickDraftChoice(index) {
+    if (this.state !== 'draft' || !this.activeDraft) return;
+    const choice = this.activeDraft.choices[index];
+    if (!choice) return;
+
+    this.activeDraft.terminal.used = true;
+    this.activeDraft = null;
+    this.state = 'playing';
+
+    if (choice.kind === 'relic') {
+      this.grantRelic(choice.item);
+    } else if (choice.kind === 'weapon') {
+      this.grantWeapon(choice.item);
+    } else if (choice.kind === 'weapon_upgrade') {
+      this.upgradeWeapon(choice.item);
+    }
+
+    this.callbacks.onStateChange(this.state);
+    this.callbacks.onHudDirty();
+  }
+
+  rerollDraft() {
+    if (this.state !== 'draft' || !this.activeDraft) return;
+    const d = this.activeDraft;
+    if (d.terminal.rerolls <= 0 || this.player.coins < d.rerollCost) return;
+    this.player.coins -= d.rerollCost;
+    d.terminal.rerolls -= 1;
+    d.choices = generateDraftChoices(this.player);
+    audio.playTerminal();
+    this.callbacks.onDraftOpen(d);
+    this.callbacks.onHudDirty();
+  }
+
   onKeyDown(code) {
     audio.unlock();
-    if (code === 'Escape' && (this.state === 'playing' || this.state === 'paused')) {
+    if (this.state === 'draft') {
+      if (code === 'Digit1') this.pickDraftChoice(0);
+      else if (code === 'Digit2') this.pickDraftChoice(1);
+      else if (code === 'Digit3') this.pickDraftChoice(2);
+      else if (code === 'KeyR') this.rerollDraft();
+      return;
+    }
+
+    if (code === 'Tab' && (this.state === 'playing' || this.state === 'build')) {
+      this.toggleBuildInspector();
+      return;
+    }
+    if (code === 'Escape' && (this.state === 'playing' || this.state === 'paused' || this.state === 'build')) {
       this.togglePause();
       return;
     }
@@ -159,7 +268,7 @@ export class NeonAbyssGame {
       } else if (code === 'KeyQ') {
         this.switchWeapon(-1);
       } else if (code === 'KeyE') {
-        if (!this.tryBuyNearestShopItem()) {
+        if (!this.tryInteractNearest()) {
           this.switchWeapon(1);
         }
       } else if (code === 'KeyG' || code === 'KeyF') {
@@ -179,6 +288,22 @@ export class NeonAbyssGame {
     this.keys.delete(code);
   }
 
+  tryInteractNearest() {
+    const p = this.player;
+    const pcx = p.x + p.w / 2;
+    const pcy = p.y + p.h / 2;
+
+    // 1. Check Upgrade Terminals
+    for (const term of this.room.terminals) {
+      if (!term.used && Math.hypot(pcx - term.x, pcy - term.y) < 76) {
+        this.openDraft(term);
+        return true;
+      }
+    }
+    // 2. Check Shop items
+    return this.tryBuyNearestShopItem();
+  }
+
   switchWeapon(dir) {
     const len = this.player.weapons.length;
     if (len <= 1) return;
@@ -186,7 +311,7 @@ export class NeonAbyssGame {
     this.particles.floatingText(
       this.player.x + this.player.w / 2,
       this.player.y - 12,
-      this.player.weapon.name,
+      `${this.player.weapon.name} Lv.${this.player.weapon.level}`,
       this.player.weapon.color,
       14
     );
@@ -204,7 +329,7 @@ export class NeonAbyssGame {
     }
     p.dashDir = dir;
     p.dashTimer = PHYSICS.DASH_DURATION;
-    p.dashCooldown = PHYSICS.DASH_COOLDOWN;
+    p.dashCooldown = PHYSICS.DASH_COOLDOWN * p.mods.dashCdMult;
     p.invuln = Math.max(p.invuln, PHYSICS.DASH_DURATION + 0.08);
     p.vy = 0;
     audio.playDash();
@@ -223,7 +348,7 @@ export class NeonAbyssGame {
       y: cy,
       vx: Math.cos(ang) * 460 + p.vx * 0.25,
       vy: Math.sin(ang) * 460 - 140,
-      fuse: 1.15,
+      fuse: 1.1,
     });
     this.callbacks.onHudDirty();
   }
@@ -258,6 +383,13 @@ export class NeonAbyssGame {
     if (this.shake.mag > 0) {
       this.shake.mag = Math.max(0, this.shake.mag - dt * 26);
     }
+    if (this.combo.timer > 0) {
+      this.combo.timer -= dt;
+      if (this.combo.timer <= 0) {
+        this.combo.count = 0;
+        this.callbacks.onHudDirty();
+      }
+    }
     if (this.hitstop > 0) {
       this.hitstop = Math.max(0, this.hitstop - dt);
       return;
@@ -266,7 +398,7 @@ export class NeonAbyssGame {
     if (this.doorCooldown > 0) this.doorCooldown -= dt;
 
     this.updatePlayer(dt);
-    this.updateEggsAndPets(dt);
+    this.updateEggsPetsAndBlades(dt);
     this.updateBullets(dt);
     this.updateEnemyBullets(dt);
     this.updateBombs(dt);
@@ -285,6 +417,13 @@ export class NeonAbyssGame {
     if (p.dropTimer > 0) p.dropTimer = Math.max(0, p.dropTimer - dt);
     if (p.jumpBuffer > 0) p.jumpBuffer = Math.max(0, p.jumpBuffer - dt);
     if (p.coyote > 0) p.coyote = Math.max(0, p.coyote - dt);
+
+    if (p.pendingDoubleTap > 0) {
+      p.pendingDoubleTap -= dt;
+      if (p.pendingDoubleTap <= 0) {
+        this.firePlayerWeapon(true);
+      }
+    }
 
     if (p.dashTimer > 0) {
       p.dashTimer -= dt;
@@ -310,7 +449,6 @@ export class NeonAbyssGame {
 
       p.vy = Math.min(PHYSICS.MAX_FALL, p.vy + PHYSICS.GRAVITY * dt);
 
-      // Jump / Multi-Jump with coyote & buffer
       if (p.jumpBuffer > 0) {
         if (p.coyote > 0) {
           p.vy = PHYSICS.JUMP_VEL;
@@ -330,7 +468,6 @@ export class NeonAbyssGame {
       }
     }
 
-    // Horizontal move
     p.x += p.vx * dt;
     if (p.x < ROOM_LEFT) {
       p.x = ROOM_LEFT;
@@ -341,7 +478,6 @@ export class NeonAbyssGame {
       p.vx = 0;
     }
 
-    // Vertical move + One-way platforms
     const prevBottom = p.y + p.h;
     p.y += p.vy * dt;
     p.grounded = false;
@@ -375,7 +511,6 @@ export class NeonAbyssGame {
       p.vy = 0;
     }
 
-    // Record trail for trailing eggs
     const cx = p.x + p.w / 2;
     const cy = p.y + p.h / 2;
     const last = p.trailHistory[0];
@@ -384,21 +519,28 @@ export class NeonAbyssGame {
       if (p.trailHistory.length > 80) p.trailHistory.pop();
     }
 
-    // Shooting
     if (this.mouse.down && p.fireCooldown <= 0) {
-      this.firePlayerWeapon();
+      this.firePlayerWeapon(false);
     }
   }
 
-  firePlayerWeapon() {
+  firePlayerWeapon(isBonusVolley = false) {
     const p = this.player;
     const w = p.weapon;
     const cx = p.x + p.w / 2;
     const cy = p.y + p.h / 2 + 2;
     const baseAngle = Math.atan2(this.mouse.y - cy, this.mouse.x - cx);
+    const facing = Math.cos(baseAngle) >= 0 ? 1 : -1;
 
-    const totalPellets = w.pellets + p.mods.bonusPellets;
+    const lvDmgMult = 1 + (w.level - 1) * 0.28;
+    const lvFireMult = Math.pow(0.88, w.level - 1);
+    const lvBonusPellets = w.level >= 3 ? 1 : 0;
+
+    const totalPellets = w.pellets + p.mods.bonusPellets + lvBonusPellets;
     const spreadArc = Math.max(w.spread, totalPellets > 1 ? 0.14 + totalPellets * 0.045 : w.spread);
+
+    const hasStormPrism = p.activeSynergyIds.has('storm_prism');
+    const chainCount = w.chain + p.mods.chainLightning + (hasStormPrism ? 2 : 0);
 
     for (let i = 0; i < totalPellets; i++) {
       let offset = 0;
@@ -410,52 +552,89 @@ export class NeonAbyssGame {
       const ang = baseAngle + offset;
       const spd = w.bulletSpeed * (0.96 + Math.random() * 0.08);
       this.bullets.push({
-        x: cx + Math.cos(ang) * 22,
-        y: cy + Math.sin(ang) * 22,
+        x: cx + Math.cos(ang) * 24,
+        y: cy + Math.sin(ang) * 24,
         vx: Math.cos(ang) * spd,
         vy: Math.sin(ang) * spd,
         r: w.bulletRadius * p.mods.bulletSizeMult,
-        damage: Math.round(w.damage * p.mods.damageMult),
+        damage: Math.round(w.damage * lvDmgMult * p.mods.damageMult),
         color: w.color,
         pierce: w.pierce,
         bounces: w.bounces + p.mods.bonusBounces,
+        bounceSplit: p.mods.bounceSplit,
         homing: w.homing + p.mods.bonusHoming,
         explosive: p.mods.explosive,
-        life: 1.65,
+        chain: chainCount,
+        frost: p.mods.frost,
+        life: 1.7,
         hitSet: new Set(),
       });
     }
 
-    p.fireCooldown = Math.max(0.06, w.fireRate * p.mods.fireRateMult);
+    if (!isBonusVolley) {
+      p.shotCounter += 1;
+      p.fireCooldown = Math.max(0.055, w.fireRate * lvFireMult * p.mods.fireRateMult);
+
+      // Double-Tap relic
+      if (p.mods.doubleTapChance > 0 && Math.random() < p.mods.doubleTapChance) {
+        p.pendingDoubleTap = 0.065;
+      }
+
+      // Synergy: Phantom Volley (every 4th shot launches 3 curving homing missiles!)
+      if (p.activeSynergyIds.has('phantom_volley') && p.shotCounter % 4 === 0) {
+        for (let m = -1; m <= 1; m++) {
+          const mang = baseAngle + m * 0.42;
+          this.bullets.push({
+            x: cx,
+            y: cy,
+            vx: Math.cos(mang) * 560,
+            vy: Math.sin(mang) * 560,
+            r: 6,
+            damage: Math.round(18 * p.mods.damageMult),
+            color: COLORS.violet,
+            pierce: 0,
+            bounces: 1,
+            bounceSplit: 0,
+            homing: 9.5,
+            explosive: p.mods.explosive,
+            chain: chainCount > 0 ? 1 : 0,
+            frost: p.mods.frost,
+            life: 2.0,
+            hitSet: new Set(),
+          });
+        }
+      }
+    }
+
     p.muzzleFlash = 0.06;
-    p.vx -= Math.cos(baseAngle) * w.recoil * 0.25;
-    this.shake.mag = Math.max(this.shake.mag, w.id === 'scatter' ? 4.5 : 2.2);
+    p.vx -= Math.cos(baseAngle) * w.recoil * 0.22;
+    this.shake.mag = Math.max(this.shake.mag, w.id === 'scatter' ? 4.5 : 2.1);
     audio.playShoot(w.id);
-    this.particles.directionalSparks(cx + Math.cos(baseAngle) * 24, cy + Math.sin(baseAngle) * 24, baseAngle, w.color, 4, 240);
+    this.particles.casing(cx + facing * 6, cy - 2, facing, w.color);
+    this.particles.directionalSparks(cx + Math.cos(baseAngle) * 26, cy + Math.sin(baseAngle) * 26, baseAngle, w.color, 4, 240);
   }
 
-  updateEggsAndPets(dt) {
+  updateEggsPetsAndBlades(dt) {
     const p = this.player;
     const pcx = p.x + p.w / 2;
     const pcy = p.y + p.h / 2;
+    const armada = p.activeSynergyIds.has('drone_armada');
 
-    // Trailing Eggs follow trailHistory smoothly
     p.eggs.forEach((egg, idx) => {
       const target = p.trailHistory[Math.min(p.trailHistory.length - 1, (idx + 1) * 5)] || { x: pcx - 24, y: pcy };
       egg.x += (target.x - egg.x) * Math.min(1, dt * 8);
       egg.y += (target.y - egg.y) * Math.min(1, dt * 8);
     });
 
-    // Orbiting Hatched Pets
     p.pets.forEach((pet, idx) => {
       const orbitAng = this.time * 2.3 + (Math.PI * 2 * idx) / Math.max(1, p.pets.length);
-      const tx = pcx + Math.cos(orbitAng) * 52;
-      const ty = pcy - 10 + Math.sin(orbitAng) * 40;
+      const tx = pcx + Math.cos(orbitAng) * 54;
+      const ty = pcy - 10 + Math.sin(orbitAng) * 42;
       pet.x += (tx - pet.x) * Math.min(1, dt * 10);
       pet.y += (ty - pet.y) * Math.min(1, dt * 10);
 
       if (pet.type.id === 'laser_drone' || pet.type.id === 'bomb_buddy') {
-        pet.cooldown -= dt;
+        pet.cooldown -= dt * (armada ? 2.0 : 1.0);
         if (pet.cooldown <= 0 && this.room.enemies.length > 0) {
           const target = this.findNearestEnemy(pet.x, pet.y);
           if (target) {
@@ -464,15 +643,18 @@ export class NeonAbyssGame {
             this.bullets.push({
               x: pet.x,
               y: pet.y,
-              vx: Math.cos(ang) * (isBomb ? 460 : 680),
-              vy: Math.sin(ang) * (isBomb ? 460 : 680),
+              vx: Math.cos(ang) * (isBomb ? 480 : 700),
+              vy: Math.sin(ang) * (isBomb ? 480 : 700),
               r: isBomb ? 6 : 4,
-              damage: isBomb ? 20 : 9,
+              damage: Math.round((isBomb ? 22 : 10) * p.mods.damageMult),
               color: pet.type.color,
               pierce: 0,
               bounces: 0,
-              homing: isBomb ? 3 : 0,
+              bounceSplit: 0,
+              homing: isBomb ? 4 : 0,
               explosive: isBomb ? 1 : 0,
+              chain: p.mods.chainLightning > 0 ? 1 : 0,
+              frost: p.mods.frost,
               life: 1.5,
               hitSet: new Set(),
             });
@@ -481,6 +663,35 @@ export class NeonAbyssGame {
         }
       }
     });
+
+    // Orbital Plasma Blades collision with enemies & enemy bullets
+    if (p.mods.orbitalBlades > 0) {
+      const spinSpeed = armada ? 5.6 : 3.4;
+      for (let i = 0; i < p.mods.orbitalBlades; i++) {
+        const ang = this.time * spinSpeed + (Math.PI * 2 * i) / p.mods.orbitalBlades;
+        const bx = pcx + Math.cos(ang) * 66;
+        const by = pcy + Math.sin(ang) * 66;
+
+        // Slice enemy bullets
+        for (let bi = this.enemyBullets.length - 1; bi >= 0; bi--) {
+          const eb = this.enemyBullets[bi];
+          if (Math.hypot(eb.x - bx, eb.y - by) < 18 + eb.r) {
+            this.particles.burst(eb.x, eb.y, COLORS.pink, 5, 140, 2.5, 0.2, 0);
+            this.enemyBullets.splice(bi, 1);
+          }
+        }
+
+        // Slice enemies (with per-enemy tick cooldown)
+        for (let ei = this.room.enemies.length - 1; ei >= 0; ei--) {
+          const e = this.room.enemies[ei];
+          const lastHit = this.bladeHitCooldowns.get(e) || 0;
+          if (this.time - lastHit > 0.22 && circleRectHit(bx, by, 16, e.x, e.y, e.w, e.h)) {
+            this.bladeHitCooldowns.set(e, this.time);
+            this.damageEnemy(e, ei, Math.round(18 * p.mods.damageMult), bx, by, COLORS.pink, false);
+          }
+        }
+      }
+    }
   }
 
   updateBullets(dt) {
@@ -492,7 +703,6 @@ export class NeonAbyssGame {
         continue;
       }
 
-      // Homing steering
       if (b.homing > 0 && this.room.enemies.length > 0) {
         const target = this.findNearestEnemy(b.x, b.y, b.hitSet);
         if (target) {
@@ -513,14 +723,14 @@ export class NeonAbyssGame {
       b.x += b.vx * dt;
       b.y += b.vy * dt;
 
-      // Wall bounce / destroy
       let hitWall = false;
+      let bounced = false;
       if (b.x - b.r < ROOM_LEFT || b.x + b.r > ROOM_RIGHT) {
         if (b.bounces > 0) {
           b.vx = -b.vx;
           b.x = Math.max(ROOM_LEFT + b.r, Math.min(ROOM_RIGHT - b.r, b.x));
           b.bounces--;
-          this.particles.burst(b.x, b.y, b.color, 4, 120, 2.5, 0.2, 0);
+          bounced = true;
         } else {
           hitWall = true;
         }
@@ -530,19 +740,50 @@ export class NeonAbyssGame {
           b.vy = -b.vy;
           b.y = Math.max(ROOM_TOP + b.r, Math.min(ROOM_BOTTOM - b.r, b.y));
           b.bounces--;
-          this.particles.burst(b.x, b.y, b.color, 4, 120, 2.5, 0.2, 0);
+          bounced = true;
         } else {
           hitWall = true;
         }
       }
+
+      if (bounced) {
+        this.particles.burst(b.x, b.y, b.color, 4, 120, 2.5, 0.2, 0);
+        // Prism Shatter relic: split into 2 mini shards on wall bounce!
+        if (b.bounceSplit > 0) {
+          b.bounceSplit -= 1;
+          const baseAng = Math.atan2(b.vy, b.vx);
+          const spd = Math.hypot(b.vx, b.vy) * 0.9;
+          for (const dAng of [-0.36, 0.36]) {
+            this.bullets.push({
+              x: b.x,
+              y: b.y,
+              vx: Math.cos(baseAng + dAng) * spd,
+              vy: Math.sin(baseAng + dAng) * spd,
+              r: Math.max(3.5, b.r * 0.72),
+              damage: Math.max(6, Math.round(b.damage * 0.55)),
+              color: COLORS.pink,
+              pierce: 0,
+              bounces: 0,
+              bounceSplit: 0,
+              homing: b.homing * 0.7,
+              explosive: 0,
+              chain: b.chain > 0 ? 1 : 0,
+              frost: b.frost,
+              life: 0.9,
+              hitSet: new Set(),
+            });
+          }
+        }
+      }
+
       if (hitWall) {
-        if (b.explosive > 0) this.triggerMiniExplosion(b.x, b.y, b.damage * 0.7, b.color);
+        if (b.explosive > 0) this.triggerMiniExplosion(b.x, b.y, b.damage * 0.7, b.color, false);
         this.particles.burst(b.x, b.y, b.color, 5, 140, 2.5, 0.22, 0);
         this.bullets.splice(i, 1);
         continue;
       }
 
-      // Hit Crates
+      // Hit Crates / Explosive Barrels
       let consumed = false;
       for (let ci = this.room.crates.length - 1; ci >= 0; ci--) {
         const c = this.room.crates[ci];
@@ -550,9 +791,9 @@ export class NeonAbyssGame {
           c.hp -= b.damage;
           c.flash = 0.08;
           audio.playHit();
-          this.particles.burst(b.x, b.y, COLORS.gold, 5, 150, 3, 0.25);
+          this.particles.burst(b.x, b.y, c.kind === 'barrel' ? COLORS.red : COLORS.gold, 5, 150, 3, 0.25);
           if (c.hp <= 0) {
-            this.breakCrate(ci);
+            this.breakCrateOrBarrel(ci);
           }
           consumed = true;
           break;
@@ -569,10 +810,43 @@ export class NeonAbyssGame {
         if (b.hitSet.has(e)) continue;
         if (circleRectHit(b.x, b.y, b.r, e.x, e.y, e.w, e.h)) {
           b.hitSet.add(e);
-          this.damageEnemy(e, ei, b.damage, b.x, b.y, b.color);
-          if (b.explosive > 0) {
-            this.triggerMiniExplosion(b.x, b.y, Math.round(b.damage * 0.75), COLORS.orange);
+
+          // Apply Frost chill
+          if (b.frost > 0) {
+            e.chillTimer = 2.6;
           }
+
+          // Crit roll (combo boosts crit!)
+          const comboCrit = Math.min(0.2, this.combo.count * 0.03);
+          const isCrit = Math.random() < this.player.mods.critChance + comboCrit;
+          let finalDmg = b.damage;
+          if (e.chillTimer > 0 && this.player.activeSynergyIds.has('cryo_superconductor')) {
+            finalDmg = Math.round(finalDmg * 1.5);
+          }
+          if (isCrit) {
+            finalDmg = Math.round(finalDmg * 2.1);
+            audio.playCrit();
+          }
+
+          this.damageEnemy(e, ei, finalDmg, b.x, b.y, isCrit ? COLORS.gold : b.color, isCrit);
+
+          // Chain Lightning effect!
+          if (b.chain > 0) {
+            this.triggerChainLightning(e, b.x, b.y, b.damage, b.chain);
+          }
+
+          // Explosive rounds OR Neon Inferno crit synergy!
+          const infernoCrit = isCrit && this.player.activeSynergyIds.has('neon_inferno');
+          if (b.explosive > 0 || infernoCrit) {
+            this.triggerMiniExplosion(
+              b.x,
+              b.y,
+              Math.round(finalDmg * (infernoCrit ? 0.95 : 0.72)),
+              infernoCrit ? COLORS.pink : COLORS.orange,
+              infernoCrit
+            );
+          }
+
           if (b.pierce > 0) {
             b.pierce--;
           } else {
@@ -587,14 +861,75 @@ export class NeonAbyssGame {
     }
   }
 
-  triggerMiniExplosion(x, y, damage, color) {
-    const radius = 78;
-    this.particles.ring(x, y, radius, color, 0.26, 4);
-    this.particles.burst(x, y, color, 10, 220, 3.5, 0.32);
+  triggerChainLightning(sourceEnemy, startX, startY, baseDmg, jumps) {
+    const visited = new Set([sourceEnemy]);
+    let curX = startX;
+    let curY = startY;
+    const stormBoost = this.player.activeSynergyIds.has('storm_prism') ? 1.5 : 1.0;
+    const cryoZap = this.player.activeSynergyIds.has('cryo_superconductor');
+
+    for (let j = 0; j < jumps; j++) {
+      let nearest = null;
+      let nearestIdx = -1;
+      let bestDist = 250;
+      for (let ei = 0; ei < this.room.enemies.length; ei++) {
+        const cand = this.room.enemies[ei];
+        if (visited.has(cand)) continue;
+        const d = Math.hypot(cand.x + cand.w / 2 - curX, cand.y + cand.h / 2 - curY);
+        if (d < bestDist) {
+          bestDist = d;
+          nearest = cand;
+          nearestIdx = ei;
+        }
+      }
+      if (!nearest) break;
+      visited.add(nearest);
+      const tx = nearest.x + nearest.w / 2;
+      const ty = nearest.y + nearest.h / 2;
+      this.particles.lightning(curX, curY, tx, ty, '#38bdf8', 0.18, 2.8);
+      audio.playZap();
+      const zapCrit = cryoZap && nearest.chillTimer > 0;
+      const dmg = Math.round(baseDmg * 0.65 * stormBoost * (zapCrit ? 1.8 : 1));
+      this.damageEnemy(nearest, nearestIdx, dmg, tx, ty, '#38bdf8', zapCrit);
+      curX = tx;
+      curY = ty;
+    }
+  }
+
+  triggerMiniExplosion(x, y, damage, color, isMega = false) {
+    const radius = isMega ? 128 : 82;
+    this.particles.ring(x, y, radius, color, 0.28, isMega ? 6 : 4);
+    this.particles.burst(x, y, color, isMega ? 18 : 10, isMega ? 290 : 220, 3.8, 0.34);
+
     for (let ei = this.room.enemies.length - 1; ei >= 0; ei--) {
       const e = this.room.enemies[ei];
       if (Math.hypot(e.x + e.w / 2 - x, e.y + e.h / 2 - y) <= radius + e.w * 0.4) {
-        this.damageEnemy(e, ei, damage, x, y, color);
+        this.damageEnemy(e, ei, damage, x, y, color, false);
+      }
+    }
+
+    // Synergy: Cluster Nova — spawn 4 bouncing neon sub-munitions!
+    if (this.player.activeSynergyIds.has('cluster_nova') && this.bullets.length < 75) {
+      for (let k = 0; k < 4; k++) {
+        const ang = (Math.PI * 2 * k) / 4 + Math.random() * 0.5;
+        this.bullets.push({
+          x,
+          y,
+          vx: Math.cos(ang) * 420,
+          vy: Math.sin(ang) * 420,
+          r: 4.5,
+          damage: Math.max(8, Math.round(damage * 0.5)),
+          color: COLORS.gold,
+          pierce: 0,
+          bounces: 2,
+          bounceSplit: 0,
+          homing: 2,
+          explosive: 0,
+          chain: 0,
+          frost: 0,
+          life: 0.75,
+          hitSet: new Set(),
+        });
       }
     }
   }
@@ -618,7 +953,6 @@ export class NeonAbyssGame {
         continue;
       }
 
-      // Shield Bot interception!
       let blocked = false;
       for (const pet of p.pets) {
         if (pet.type.id === 'shield_bot' && Math.hypot(pet.x - b.x, pet.y - b.y) < 18 + b.r) {
@@ -632,7 +966,6 @@ export class NeonAbyssGame {
         continue;
       }
 
-      // Player Hit
       if (circleRectHit(b.x, b.y, b.r * 0.85, p.x + 4, p.y + 4, p.w - 8, p.h - 8)) {
         this.damagePlayer(1);
         this.enemyBullets.splice(i, 1);
@@ -663,30 +996,29 @@ export class NeonAbyssGame {
       }
 
       if (b.fuse <= 0) {
-        this.explodeBomb(b);
+        this.explodeArea(b.x, b.y, 154, 105);
         this.bombs.splice(i, 1);
       }
     }
   }
 
-  explodeBomb(b) {
-    const radius = 148;
+  explodeArea(x, y, radius, damage) {
     audio.playExplosion();
-    this.shake.mag = Math.max(this.shake.mag, 12);
-    this.particles.ring(b.x, b.y, radius, COLORS.pink, 0.38, 6);
-    this.particles.burst(b.x, b.y, COLORS.gold, 28, 380, 5, 0.5);
-    this.particles.burst(b.x, b.y, COLORS.pink, 20, 310, 4, 0.45);
+    this.shake.mag = Math.max(this.shake.mag, 13);
+    this.particles.ring(x, y, radius, COLORS.pink, 0.38, 6);
+    this.particles.burst(x, y, COLORS.gold, 28, 390, 5, 0.5);
+    this.particles.burst(x, y, COLORS.pink, 20, 320, 4, 0.45);
 
     for (let ci = this.room.crates.length - 1; ci >= 0; ci--) {
       const c = this.room.crates[ci];
-      if (Math.hypot(c.x + c.w / 2 - b.x, c.y + c.h / 2 - b.y) <= radius) {
-        this.breakCrate(ci);
+      if (Math.hypot(c.x + c.w / 2 - x, c.y + c.h / 2 - y) <= radius) {
+        this.breakCrateOrBarrel(ci);
       }
     }
     for (let ei = this.room.enemies.length - 1; ei >= 0; ei--) {
       const e = this.room.enemies[ei];
-      if (Math.hypot(e.x + e.w / 2 - b.x, e.y + e.h / 2 - b.y) <= radius + e.w * 0.4) {
-        this.damageEnemy(e, ei, 95, b.x, b.y, COLORS.gold);
+      if (Math.hypot(e.x + e.w / 2 - x, e.y + e.h / 2 - y) <= radius + e.w * 0.4) {
+        this.damageEnemy(e, ei, damage, x, y, COLORS.gold, false);
       }
     }
   }
@@ -705,7 +1037,7 @@ export class NeonAbyssGame {
     };
 
     const spawnHelper = (type, x, y) => {
-      this.room.enemies.push(createEnemy(type, x, y, this.floor.floorNum));
+      this.room.enemies.push(createEnemy(type, x, y, this.floor.floorNum, false));
       this.particles.ring(x + 18, y + 18, 45, COLORS.cyan, 0.3, 3);
     };
 
@@ -717,7 +1049,6 @@ export class NeonAbyssGame {
       const e = this.room.enemies[i];
       updateEnemy(e, dt, this.player, this.room, spawnEnemyBullet, this.particles, spawnHelper);
 
-      // Contact damage
       if (
         rectOverlap(
           this.player.x + 4,
@@ -734,37 +1065,61 @@ export class NeonAbyssGame {
       }
     }
 
-    // Sync Boss HUD if boss is present
     const boss = this.room.enemies.find((e) => e.isBoss);
     this.callbacks.onBossUpdate(boss || null);
   }
 
-  damageEnemy(e, index, dmg, hx, hy, color) {
+  damageEnemy(e, index, dmg, hx, hy, color, isCrit = false) {
+    // Guard against stale index if already removed by chain/explosion
+    const actualIdx = this.room.enemies[index] === e ? index : this.room.enemies.indexOf(e);
+    if (actualIdx === -1) return;
+
     e.hp -= dmg;
     e.flash = 0.08;
     audio.playHit();
-    this.particles.burst(hx, hy, color, 5, 160, 3, 0.22, 0);
-    this.particles.floatingText(e.x + e.w / 2, e.y - 4, `${dmg}`, color, e.isBoss ? 18 : 14);
+    this.particles.burst(hx, hy, color, isCrit ? 9 : 5, isCrit ? 220 : 160, isCrit ? 4 : 3, 0.24, 0);
+    this.particles.floatingText(
+      e.x + e.w / 2,
+      e.y - 4,
+      isCrit ? `CRIT ${dmg}!` : `${dmg}`,
+      color,
+      isCrit ? 19 : e.isBoss ? 17 : 14
+    );
 
     if (e.hp <= 0) {
-      this.room.enemies.splice(index, 1);
+      this.room.enemies.splice(actualIdx, 1);
       this.stats.kills++;
+      this.meta.totalKills++;
+      this.combo.count += 1;
+      this.combo.timer = 4.6;
       audio.playEnemyDeath();
-      this.shake.mag = Math.max(this.shake.mag, e.isBoss ? 16 : 5);
-      this.hitstop = e.isBoss ? 0.09 : 0.025;
+      this.shake.mag = Math.max(this.shake.mag, e.isBoss ? 16 : e.elite ? 9 : 5);
+      this.hitstop = e.isBoss ? 0.09 : e.elite ? 0.045 : 0.02;
 
       const cx = e.x + e.w / 2;
       const cy = e.y + e.h / 2;
-      this.particles.burst(cx, cy, e.color, e.isBoss ? 48 : 18, e.isBoss ? 440 : 280, e.isBoss ? 6 : 4, 0.55);
-      this.particles.ring(cx, cy, e.isBoss ? 180 : 54, e.color, 0.35, e.isBoss ? 6 : 3);
+      this.particles.burst(cx, cy, e.color, e.isBoss ? 48 : 20, e.isBoss ? 440 : 280, e.isBoss ? 6 : 4, 0.55);
+      this.particles.ring(cx, cy, e.isBoss ? 185 : e.elite ? 85 : 54, e.color, 0.35, e.isBoss ? 6 : 3);
 
-      // Loot drops
-      const coinCount = e.isBoss ? 10 : 1 + Math.floor(Math.random() * 2);
+      // Elite Splitter affix spawns 2 mini hoppers
+      if (e.elite && e.affix?.id === 'splitter') {
+        for (const ox of [-28, 28]) {
+          const child = createEnemy('hopper', cx + ox, cy - 10, this.floor.floorNum, false);
+          child.hp = Math.round(child.hp * 0.55);
+          child.maxHp = child.hp;
+          this.room.enemies.push(child);
+        }
+      }
+
+      const coinCount = e.isBoss ? 10 : e.elite ? 5 : 1 + Math.floor(Math.random() * 2);
       for (let c = 0; c < coinCount; c++) {
         this.spawnPickup(cx, cy, 'coin');
       }
+      if (e.elite) {
+        this.spawnPickup(cx, cy, 'core');
+      }
       if (!e.isBoss && Math.random() < 0.16) this.spawnPickup(cx, cy, 'heart');
-      if (!e.isBoss && Math.random() < 0.12) this.spawnPickup(cx, cy, 'egg');
+      if (!e.isBoss && Math.random() < 0.13) this.spawnPickup(cx, cy, 'egg');
 
       if (e.isBoss) {
         this.onBossDefeated(cx, cy);
@@ -773,25 +1128,28 @@ export class NeonAbyssGame {
       if (this.room.locked && this.room.enemies.length === 0) {
         this.onRoomCleared();
       }
+      this.callbacks.onHudDirty();
     }
   }
 
   onBossDefeated(cx, cy) {
     this.stats.floorsCleared++;
     this.enemyBullets = [];
-    // Spawn Boss Relic reward + Weapon upgrade + Next Floor Portal
-    const relic = pickRandomRelic(this.player.relics.map((r) => r.id));
-    this.room.pedestals.push({
-      x: CANVAS_W / 2 - 110,
-      y: ROOM_BOTTOM - 36,
-      kind: 'relic',
-      item: relic,
-      taken: false,
+    // Spawn Boss 3-Choice Terminal + Pulse Cores + Portal!
+    this.room.terminals.push({
+      x: CANVAS_W / 2 - 120,
+      y: ROOM_BOTTOM - 44,
+      label: '首领超频终端 [3选1]',
+      used: false,
+      rerolls: 1,
     });
-    this.spawnPickup(cx, cy, 'egg');
+    this.spawnPickup(cx, cy, 'core');
+    this.spawnPickup(cx + 22, cy, 'core');
+    this.spawnPickup(cx - 22, cy, 'egg');
     this.spawnPickup(cx, cy, 'shield');
-    this.room.portal = { x: CANVAS_W / 2 + 120, y: ROOM_BOTTOM - 58 };
-    this.callbacks.onToast('深渊首领已击败！', '拾取战利品并通过传送门进入更深一层！');
+    this.room.portal = { x: CANVAS_W / 2 + 135, y: ROOM_BOTTOM - 58 };
+    saveMeta(this.meta);
+    this.callbacks.onToast('首领已击溃！', '开启左侧 3 选 1 终端，拾取脉冲核心后踏入传送门！');
     this.callbacks.onBossUpdate(null);
   }
 
@@ -801,28 +1159,43 @@ export class NeonAbyssGame {
     this.stats.roomsCleared++;
     audio.playDoorUnlock();
 
-    // Room clear reward in center
     const cx = CANVAS_W / 2;
     const cy = ROOM_BOTTOM - 36;
-    const roll = Math.random();
-    if (roll < 0.38) this.spawnPickup(cx, cy, 'egg');
-    else if (roll < 0.65) this.spawnPickup(cx, cy, 'shield');
-    else if (roll < 0.85) this.spawnPickup(cx, cy, 'bomb');
-    else this.spawnPickup(cx, cy, 'heart');
 
-    // Healer Wisp passive
-    const healers = this.player.pets.filter((pt) => pt.type.id === 'healer_wisp').length;
-    if (healers > 0 && Math.random() < 0.55) {
-      if (this.player.hp < this.player.maxHp) {
-        this.player.hp = Math.min(this.player.maxHp, this.player.hp + 1);
-      } else {
-        this.player.shield += 1;
-      }
-      this.particles.floatingText(this.player.x + 15, this.player.y - 16, '精灵治愈 +1', COLORS.lime, 14);
+    // Elite rooms reward a bonus 3-choice terminal!
+    if (this.room.isEliteRoom) {
+      this.room.terminals.push({
+        x: cx,
+        y: ROOM_BOTTOM - 44,
+        label: '精英悬赏终端 [3选1]',
+        used: false,
+        rerolls: 1,
+      });
+      this.callbacks.onToast('精英房已清空！', '悬赏改造终端已降临，靠近按 E 开启 3 选 1！');
+    } else {
+      const roll = Math.random();
+      if (roll < 0.36) this.spawnPickup(cx, cy, 'egg');
+      else if (roll < 0.64) this.spawnPickup(cx, cy, 'shield');
+      else if (roll < 0.84) this.spawnPickup(cx, cy, 'bomb');
+      else this.spawnPickup(cx, cy, 'heart');
     }
 
-    // Attempt Egg Hatching!
+    // Vampiric chip & Healer Wisp
+    if (this.player.mods.vampiric > 0) {
+      if (this.player.hp < this.player.maxHp) this.player.hp = Math.min(this.player.maxHp, this.player.hp + 1);
+      else this.player.shield += 1;
+      this.particles.floatingText(this.player.x + 15, this.player.y - 16, '虹吸修复 +1', COLORS.red, 14);
+    }
+
+    const healers = this.player.pets.filter((pt) => pt.type.id === 'healer_wisp').length;
+    if (healers > 0 && Math.random() < 0.6) {
+      if (this.player.hp < this.player.maxHp) this.player.hp = Math.min(this.player.maxHp, this.player.hp + 1);
+      else this.player.shield += 1;
+      this.particles.floatingText(this.player.x + 15, this.player.y - 32, '精灵治愈 +1', COLORS.lime, 14);
+    }
+
     this.tryHatchEggs();
+    this.refreshSynergies(false);
     this.callbacks.onHudDirty();
   }
 
@@ -849,11 +1222,18 @@ export class NeonAbyssGame {
     }
   }
 
-  breakCrate(index) {
+  breakCrateOrBarrel(index) {
     const c = this.room.crates[index];
+    if (!c) return;
     this.room.crates.splice(index, 1);
     const cx = c.x + c.w / 2;
     const cy = c.y + c.h / 2;
+
+    if (c.kind === 'barrel') {
+      this.explodeArea(cx, cy, 165, 110);
+      return;
+    }
+
     this.particles.burst(cx, cy, COLORS.gold, 12, 220, 4, 0.35);
     const r = Math.random();
     if (r < 0.45) {
@@ -863,7 +1243,7 @@ export class NeonAbyssGame {
       this.spawnPickup(cx, cy, 'heart');
     } else if (r < 0.8) {
       this.spawnPickup(cx, cy, 'bomb');
-    } else if (r < 0.92) {
+    } else if (r < 0.94) {
       this.spawnPickup(cx, cy, 'egg');
     }
   }
@@ -886,6 +1266,7 @@ export class NeonAbyssGame {
     p.invuln = 1.05;
     this.shake.mag = Math.max(this.shake.mag, 10);
     this.hitstop = 0.04;
+    this.combo.count = 0;
     audio.playHurt();
     this.particles.burst(p.x + p.w / 2, p.y + p.h / 2, COLORS.pink, 16, 260, 4, 0.38);
 
@@ -900,6 +1281,7 @@ export class NeonAbyssGame {
     this.callbacks.onHudDirty();
 
     if (p.hp <= 0) {
+      saveMeta(this.meta);
       this.state = 'gameover';
       this.callbacks.onStateChange(this.state);
     }
@@ -910,7 +1292,7 @@ export class NeonAbyssGame {
     const pcx = p.x + p.w / 2;
     const pcy = p.y + p.h / 2;
     const hasMagnet = p.pets.some((pt) => pt.type.id === 'magnet_wisp');
-    const magnetRange = hasMagnet ? 340 : 95;
+    const magnetRange = hasMagnet ? 360 : 100;
 
     for (let i = this.room.pickups.length - 1; i >= 0; i--) {
       const it = this.room.pickups[i];
@@ -928,7 +1310,7 @@ export class NeonAbyssGame {
 
       const dist = Math.hypot(pcx - it.x, pcy - it.y);
       if (dist < magnetRange) {
-        const pull = hasMagnet ? 520 : 280;
+        const pull = hasMagnet ? 540 : 290;
         it.x += ((pcx - it.x) / (dist || 1)) * pull * dt;
         it.y += ((pcy - it.y) / (dist || 1)) * pull * dt;
       }
@@ -939,16 +1321,6 @@ export class NeonAbyssGame {
       }
     }
 
-    // Pedestals
-    for (const ped of this.room.pedestals) {
-      if (ped.taken) continue;
-      if (Math.hypot(pcx - ped.x, pcy - ped.y) < 42) {
-        ped.taken = true;
-        this.grantRelic(ped.item);
-      }
-    }
-
-    // Portal
     if (this.room.portal && Math.hypot(pcx - this.room.portal.x, pcy - this.room.portal.y) < 46) {
       audio.playPortal();
       this.loadFloor(this.floor.floorNum + 1);
@@ -961,7 +1333,7 @@ export class NeonAbyssGame {
     const pcy = p.y + p.h / 2;
     for (const s of this.room.shopItems) {
       if (s.bought) continue;
-      if (Math.hypot(pcx - s.x, pcy - s.y) < 66) {
+      if (Math.hypot(pcx - s.x, pcy - s.y) < 68) {
         if (p.coins < s.price) {
           this.particles.floatingText(s.x, s.y - 30, '金币不足!', COLORS.red, 14);
           return true;
@@ -992,10 +1364,19 @@ export class NeonAbyssGame {
 
   collectPickup(it) {
     const p = this.player;
+    const comboGold = this.combo.count >= 4 ? 1 : 0;
     if (it.type === 'coin') {
-      p.coins += 2;
+      const gain = Math.round((2 + comboGold) * p.mods.greedMult);
+      p.coins += gain;
       audio.playPickup('coin');
-      this.particles.floatingText(it.x, it.y - 10, '+$2', COLORS.gold, 13);
+      this.particles.floatingText(it.x, it.y - 10, `+$${gain}`, COLORS.gold, 13);
+    } else if (it.type === 'core') {
+      const gain = Math.max(1, Math.round(1 * p.mods.greedMult));
+      this.stats.coresEarned += gain;
+      this.meta.pulseCores += gain;
+      saveMeta(this.meta);
+      audio.playPickup('core');
+      this.particles.floatingText(it.x, it.y - 12, `脉冲核心 +${gain}`, '#38bdf8', 15);
     } else if (it.type === 'heart') {
       if (p.hp < p.maxHp) {
         p.hp = Math.min(p.maxHp, p.hp + 1);
@@ -1013,10 +1394,6 @@ export class NeonAbyssGame {
       p.bombs += 1;
       audio.playPickup('coin');
       this.particles.floatingText(it.x, it.y - 10, '手雷 +1', COLORS.orange, 14);
-    } else if (it.type === 'key') {
-      p.keys += 1;
-      audio.playPickup('coin');
-      this.particles.floatingText(it.x, it.y - 10, '钥匙 +1', COLORS.cyan, 14);
     } else if (it.type === 'egg') {
       this.addEgg(it.x, it.y);
       audio.playPickup('egg');
@@ -1038,26 +1415,57 @@ export class NeonAbyssGame {
 
   grantRelic(relic) {
     this.player.relics.push(relic);
-    relic.apply(this.player.mods, this.player);
+    relic.apply(this.player.mods, this.player, { addEgg: (x, y) => this.addEgg(x, y) });
     audio.playPickup('relic');
-    this.particles.ring(this.player.x + 15, this.player.y + 22, 95, relic.color, 0.45, 5);
-    this.particles.burst(this.player.x + 15, this.player.y + 22, relic.color, 24, 300, 4, 0.45);
-    this.callbacks.onToast(`获得道具：${relic.name}`, relic.desc);
+    this.particles.ring(this.player.x + 15, this.player.y + 22, 100, relic.color, 0.45, 5);
+    this.particles.burst(this.player.x + 15, this.player.y + 22, relic.color, 26, 310, 4, 0.45);
+    this.callbacks.onToast(`装配模块：${relic.name}`, relic.desc);
+    this.refreshSynergies(false);
     this.callbacks.onHudDirty();
   }
 
-  grantWeapon(weapon) {
-    const existsIdx = this.player.weapons.findIndex((w) => w.id === weapon.id);
-    if (existsIdx >= 0) {
-      this.player.weaponIndex = existsIdx;
-      this.player.mods.damageMult *= 1.15;
-      this.callbacks.onToast(`武器强化：${weapon.name}`, '重复获取，全武器伤害 +15%！');
-    } else {
-      this.player.weapons.push(weapon);
-      this.player.weaponIndex = this.player.weapons.length - 1;
-      this.callbacks.onToast(`解锁武器：${weapon.name}`, weapon.desc);
+  grantWeapon(weaponTemplate) {
+    const existing = this.player.weapons.find((w) => w.id === weaponTemplate.id);
+    if (existing) {
+      this.upgradeWeapon(existing);
+      return;
     }
+    this.player.weapons.push(cloneWeapon(weaponTemplate));
+    this.player.weaponIndex = this.player.weapons.length - 1;
+    audio.playPickup('relic');
+    this.callbacks.onToast(`解锁武器：${weaponTemplate.name}`, weaponTemplate.desc);
+    this.refreshSynergies(false);
     this.callbacks.onHudDirty();
+  }
+
+  upgradeWeapon(weapon) {
+    weapon.level = Math.min(3, (weapon.level || 1) + 1);
+    audio.playSynergy();
+    this.particles.ring(this.player.x + 15, this.player.y + 22, 110, COLORS.gold, 0.45, 5);
+    this.callbacks.onToast(
+      `武器超频：${weapon.name} Lv.${weapon.level}`,
+      weapon.level === 3 ? '达到满级！伤害大幅提升且额外 +1 发弹丸！' : '伤害 +28%，射速 +12%！'
+    );
+    this.callbacks.onHudDirty();
+  }
+
+  refreshSynergies(silent = false) {
+    const prevIds = this.player.activeSynergyIds;
+    const nextList = evaluateSynergies(this.player);
+    const nextIds = new Set(nextList.map((s) => s.id));
+    this.player.activeSynergies = nextList;
+    this.player.activeSynergyIds = nextIds;
+
+    if (!silent) {
+      for (const syn of nextList) {
+        if (!prevIds.has(syn.id)) {
+          audio.playSynergy();
+          this.shake.mag = Math.max(this.shake.mag, 8);
+          this.particles.ring(this.player.x + 15, this.player.y + 22, 140, syn.color, 0.55, 6);
+          this.callbacks.onToast(`★ 羁绊激活：${syn.name} ★`, syn.desc);
+        }
+      }
+    }
   }
 
   checkDoors() {
@@ -1066,7 +1474,6 @@ export class NeonAbyssGame {
 
     for (const [dir, targetId] of Object.entries(this.room.doors)) {
       const rect = getDoorRect(dir);
-      // Expand trigger zone slightly inside room
       const trigger = {
         x: rect.x - (dir === 'right' ? 14 : 0),
         y: rect.y - (dir === 'down' ? 14 : 0),
@@ -1095,7 +1502,6 @@ export class NeonAbyssGame {
     this.doorCooldown = 0.35;
     this.transitionAlpha = 0.55;
 
-    // Position player cleanly opposite to entry door
     const p = this.player;
     const midX = CANVAS_W / 2 - p.w / 2;
     const midY = CANVAS_H / 2 + 40 - p.h / 2;
@@ -1114,7 +1520,6 @@ export class NeonAbyssGame {
       p.vy = -260;
     }
 
-    // Trigger combat or boss encounter if not cleared
     if (!this.room.cleared) {
       this.room.locked = true;
       if (this.room.type === ROOM_TYPES.BOSS) {
@@ -1122,14 +1527,17 @@ export class NeonAbyssGame {
         this.room.enemies = [boss];
         audio.playBossRoar();
         this.shake.mag = 10;
-        this.callbacks.onToast(boss.name, '深渊首领降临！小心弹幕与震地波！');
+        this.callbacks.onToast(boss.name, '街区首领降临！小心弹幕与震地冲击波！');
         this.callbacks.onBossUpdate(boss);
       } else {
         this.room.enemies = this.room.enemySpawns.map((s) =>
-          createEnemy(s.type, s.x, s.y, this.floor.floorNum)
+          createEnemy(s.type, s.x, s.y, this.floor.floorNum, s.elite)
         );
         for (const e of this.room.enemies) {
-          this.particles.ring(e.x + e.w / 2, e.y + e.h / 2, 48, e.color, 0.35, 3);
+          this.particles.ring(e.x + e.w / 2, e.y + e.h / 2, e.elite ? 64 : 46, e.color, 0.35, 3);
+        }
+        if (this.room.isEliteRoom) {
+          this.callbacks.onToast('⚠ 精英封锁区', '击败金色精英怪掉落脉冲核心并解锁 3 选 1 悬赏终端！');
         }
       }
     } else {
