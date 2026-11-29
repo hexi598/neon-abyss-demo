@@ -2,11 +2,13 @@
 
 一款赛博像素霓虹风 2D Roguelike 平台弹幕射击游戏（纯原生 HTML5 Canvas + ES Modules + Web Audio API 合成音效 + 32-bit 原创像素美术，零构建依赖，支持 PC 键鼠与手机双摇杆触控）。
 
-## 🌐 在线试玩 & 一键安装成离线 App
+## 🌐 在线试玩 & 安卓独立 APK 下载
 
-👉 **直接打开游玩**：https://hexi598.github.io/neon-abyss-demo/
+👉 **网页版直开（PC & 手机浏览器）**：https://hexi598.github.io/neon-abyss-demo/  
+👉 **安卓独立安装包（APK，仅 6.2 MB，100% 离线）**：https://github.com/hexi598/neon-abyss-demo/releases/latest
 
-- **📱 手机 / 电脑一键安装成独立 App（PWA）**：打开网址后点击主界面 **`📲 安装成 App`**（安卓/电脑 Chrome/Edge 支持一键安装到桌面；iPhone Safari 点底部共享按钮 →「添加到主屏幕」），即可获得**专属像素图标 + 全屏无地址栏 + 断网离线畅玩**体验！
+- **🤖 安卓独立 APK**：下载 `PulseUndercity-v0.6.0.apk` 直接安装，支持**自动横屏、沉浸全屏（隐藏状态栏/导航栏）、适配刘海屏、专属像素图标、断网离线畅玩**。
+- **📱 苹果 / 电脑一键安装成 App（PWA）**：打开网页版后点击主界面 **`📲 安装成 App`**（iPhone Safari 点底部共享按钮 →「添加到主屏幕」）。
 
 ## ✨ 当前版本亮点（v0.6 赛博家园据点 & 离线 App 版）
 
