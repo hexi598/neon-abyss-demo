@@ -15,11 +15,11 @@ export const PHYSICS = {
   MAX_FALL: 920,
   MOVE_ACCEL: 3000,
   MOVE_FRICTION: 2500,
-  BASE_SPEED: 345,
-  JUMP_VEL: -625,
-  DASH_SPEED: 880,
+  BASE_SPEED: 350,
+  JUMP_VEL: -630,
+  DASH_SPEED: 890,
   DASH_DURATION: 0.16,
-  DASH_COOLDOWN: 0.65,
+  DASH_COOLDOWN: 0.62,
 };
 
 export const COLORS = {
@@ -48,6 +48,8 @@ export const ROOM_TYPES = {
   COMBAT: 'combat',
   TREASURE: 'treasure',
   SHOP: 'shop',
+  EVENT: 'event',
+  CHALLENGE: 'challenge',
   BOSS: 'boss',
 };
 
@@ -56,6 +58,8 @@ export const ROOM_LABELS = {
   [ROOM_TYPES.COMBAT]: '脉冲街区 · 交战区',
   [ROOM_TYPES.TREASURE]: '脉冲改造站 · 宝藏房',
   [ROOM_TYPES.SHOP]: '午夜黑市 · 商店',
+  [ROOM_TYPES.EVENT]: '霓虹奇遇 · 事件房',
+  [ROOM_TYPES.CHALLENGE]: '超频角斗场 · 试炼房',
   [ROOM_TYPES.BOSS]: '核心反应厅 · 首领房',
 };
 

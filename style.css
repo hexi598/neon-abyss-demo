@@ -321,9 +321,64 @@ html, body {
 .weapon-slot-top {
   display: flex;
   justify-content: space-between;
+  align-items: center;
+  gap: 5px;
   font-size: 10px;
   color: var(--text-dim);
   font-weight: 700;
+}
+
+.slot-drop-btn {
+  background: rgba(255, 42, 133, 0.22);
+  border: 1px solid rgba(255, 42, 133, 0.6);
+  color: #ffd1e6;
+  border-radius: 4px;
+  width: 16px;
+  height: 16px;
+  line-height: 13px;
+  font-size: 12px;
+  font-weight: 900;
+  cursor: pointer;
+  padding: 0;
+}
+
+.slot-drop-btn:hover {
+  background: rgba(255, 42, 133, 0.65);
+  color: #ffffff;
+}
+
+.weapon-manage-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+}
+
+.weapon-manage-btns {
+  display: flex;
+  gap: 5px;
+  flex-shrink: 0;
+}
+
+.mini-action-btn {
+  border-radius: 5px;
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 700;
+  cursor: pointer;
+  border: 1px solid rgba(255, 255, 255, 0.25);
+  background: rgba(24, 18, 48, 0.9);
+  color: #e2e8f0;
+}
+
+.mini-action-btn.drop:hover {
+  border-color: var(--neon-cyan);
+  color: var(--neon-cyan);
+}
+
+.mini-action-btn.salvage:hover {
+  border-color: var(--neon-gold);
+  color: var(--neon-gold);
 }
 
 .weapon-slot-lv {

@@ -57,7 +57,7 @@ function showToast(title, desc) {
   clearTimeout(toastTimeout);
   toastTimeout = setTimeout(() => {
     toastEl.classList.add('hidden');
-  }, 3100);
+  }, 3200);
 }
 
 function renderMetaStrip(game) {
@@ -103,6 +103,7 @@ function renderDraftModal(draft, game) {
   draftCardsEl.querySelectorAll('.draft-card').forEach((card) => {
     card.addEventListener('click', () => {
       game.pickDraftChoice(Number(card.dataset.idx));
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
     });
   });
 
@@ -128,10 +129,22 @@ function renderBuildModal(game) {
     <div>环绕光刃：<strong>${m.orbitalBlades} 把</strong></div>
   `;
 
+  const canRemove = p.weapons.length > 1;
   const weaponsHtml = p.weapons
     .map(
-      (w, idx) =>
-        `<div class="build-item-row" style="border-left-color:${w.color}"><strong>[${idx + 1}] ${w.name} Lv.${w.level}</strong> · ${w.desc}</div>`
+      (w, idx) => `
+        <div class="build-item-row weapon-manage-row" style="border-left-color:${w.color}">
+          <div><strong>[${idx + 1}] ${w.name} Lv.${w.level}</strong> · ${w.desc}</div>
+          ${
+            canRemove
+              ? `<div class="weapon-manage-btns">
+                   <button class="mini-action-btn drop" data-drop="${idx}" title="卸下丢到地面，可随时按 E 拾回">↓ 卸下</button>
+                   <button class="mini-action-btn salvage" data-salvage="${idx}" title="分解换取 $${10 * w.level} 金币">♻ +$${10 * w.level}</button>
+                 </div>`
+              : ''
+          }
+        </div>
+      `
     )
     .join('');
 
@@ -145,6 +158,20 @@ function renderBuildModal(game) {
               `<div class="build-item-row" style="border-left-color:${r.color}"><strong>${r.icon} ${r.name}</strong> · ${r.desc}</div>`
           )
           .join(''));
+
+  buildRelicsEl.querySelectorAll('[data-drop]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      game.dropWeapon(Number(btn.dataset.drop));
+      renderBuildModal(game);
+    });
+  });
+
+  buildRelicsEl.querySelectorAll('[data-salvage]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      game.salvageWeapon(Number(btn.dataset.salvage));
+      renderBuildModal(game);
+    });
+  });
 
   buildSynergiesEl.innerHTML = SYNERGIES.map((syn) => {
     const active = p.activeSynergyIds.has(syn.id);
@@ -240,6 +267,7 @@ function syncHud() {
     .map((r) => `<span class="relic-chip" title="${r.desc}">${r.icon} ${r.name}</span>`)
     .join('');
 
+  const canDrop = p.weapons.length > 1;
   weaponDeckEl.innerHTML = p.weapons
     .map(
       (w, idx) => `
@@ -247,6 +275,7 @@ function syncHud() {
         <div class="weapon-slot-top">
           <span>[${idx + 1}]</span>
           <span class="weapon-slot-lv">Lv.${w.level}</span>
+          ${canDrop ? `<button class="slot-drop-btn" data-dropidx="${idx}" title="卸下此武器到地面 [X]">×</button>` : ''}
         </div>
         <div class="weapon-slot-name" style="color:${idx === p.weaponIndex ? w.color : '#e2e8f0'}">${w.name}</div>
       </div>
@@ -255,12 +284,22 @@ function syncHud() {
     .join('');
 
   weaponDeckEl.querySelectorAll('.weapon-slot').forEach((slot) => {
-    slot.addEventListener('click', () => {
+    slot.addEventListener('click', (e) => {
+      if (e.target.closest('.slot-drop-btn')) return;
       const idx = Number(slot.dataset.widx);
       if (idx >= 0 && idx < game.player.weapons.length) {
         game.player.weaponIndex = idx;
         hudDirty = true;
       }
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+    });
+  });
+
+  weaponDeckEl.querySelectorAll('.slot-drop-btn').forEach((btn) => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      game.dropWeapon(Number(btn.dataset.dropidx));
+      btn.blur();
     });
   });
 
@@ -272,16 +311,47 @@ function syncHud() {
   hudDirty = false;
 }
 
-// Input listeners
+// Normalize key code so IME / caps never breaks WASD movement
+function normalizeCode(e) {
+  if (e.code) return e.code;
+  const k = (e.key || '').toLowerCase();
+  if (k === 'a') return 'KeyA';
+  if (k === 'd') return 'KeyD';
+  if (k === 'w') return 'KeyW';
+  if (k === 's') return 'KeyS';
+  if (k === 'e') return 'KeyE';
+  if (k === 'q') return 'KeyQ';
+  if (k === 'x') return 'KeyX';
+  return e.code;
+}
+
+const PREVENT_KEYS = new Set([
+  'Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight',
+  'KeyW', 'KeyA', 'KeyS', 'KeyD', 'KeyE', 'KeyQ', 'KeyG', 'KeyF', 'KeyX', 'KeyC',
+]);
+
 window.addEventListener('keydown', (e) => {
-  if (['Space', 'Tab', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
+  const code = normalizeCode(e);
+  if (PREVENT_KEYS.has(code)) {
     e.preventDefault();
   }
-  game.onKeyDown(e.code);
+  game.onKeyDown(code);
 });
 
 window.addEventListener('keyup', (e) => {
-  game.onKeyUp(e.code);
+  game.onKeyUp(normalizeCode(e));
+});
+
+window.addEventListener('compositionend', () => {
+  game.clearInput();
+});
+
+// Prevent stuck keys if window loses focus or tab switches!
+window.addEventListener('blur', () => {
+  game.clearInput();
+});
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) game.clearInput();
 });
 
 canvas.addEventListener('mousemove', (e) => {
@@ -292,6 +362,7 @@ canvas.addEventListener('mousemove', (e) => {
 
 canvas.addEventListener('mousedown', (e) => {
   audio.unlock();
+  if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
   if (game.state !== 'playing') return;
   if (e.button === 0) {
     game.mouse.down = true;
@@ -318,21 +389,30 @@ miniCanvas.addEventListener('click', (e) => {
   }
 });
 
-// UI Buttons
-document.getElementById('btn-start').addEventListener('click', () => game.startGame());
-document.getElementById('btn-resume').addEventListener('click', () => game.togglePause());
-document.getElementById('btn-restart-pause').addEventListener('click', () => game.startGame());
-document.getElementById('btn-retry').addEventListener('click', () => game.startGame());
-document.getElementById('btn-pause').addEventListener('click', () => game.togglePause());
-document.getElementById('btn-build').addEventListener('click', () => game.toggleBuildInspector());
-document.getElementById('btn-close-build').addEventListener('click', () => game.toggleBuildInspector());
-rerollBtn.addEventListener('click', () => game.rerollDraft());
+// UI Buttons (always blur after click so Space never accidentally re-clicks buttons)
+function bindClick(id, fn) {
+  const el = document.getElementById(id);
+  el.addEventListener('click', () => {
+    fn();
+    el.blur();
+  });
+}
+
+bindClick('btn-start', () => game.startGame());
+bindClick('btn-resume', () => game.togglePause());
+bindClick('btn-restart-pause', () => game.startGame());
+bindClick('btn-retry', () => game.startGame());
+bindClick('btn-pause', () => game.togglePause());
+bindClick('btn-build', () => game.toggleBuildInspector());
+bindClick('btn-close-build', () => game.toggleBuildInspector());
+bindClick('btn-reroll', () => game.rerollDraft());
 
 const muteBtn = document.getElementById('btn-mute');
 muteBtn.addEventListener('click', () => {
   audio.unlock();
   const muted = audio.toggleMute();
   muteBtn.textContent = muted ? '🔇 静音' : '🔊 音效';
+  muteBtn.blur();
 });
 
 // Main animation loop
@@ -343,7 +423,6 @@ function loop(now) {
 
   game.update(dt);
 
-  // Smoothly update dash charge bar every frame
   const maxDashCd = PHYSICS.DASH_COOLDOWN * game.player.mods.dashCdMult;
   const dashPct = Math.max(0, Math.min(100, (1 - game.player.dashCooldown / maxDashCd) * 100));
   dashFillEl.style.width = `${dashPct}%`;
